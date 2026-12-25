@@ -66,6 +66,8 @@ export interface TrackLook {
   shoreline?: number;
   /** Leaves drifting down around the camera, a second (0 or omitted: none). */
   leaves?: number;
+  /** What the wind carries: two colours to mix, and the size of the biggest, m. */
+  litter?: { colors: [number, number]; size: number };
   /** Glowing embers rising around the camera, a second. */
   embers?: number;
   /** Waves surging over the ford, throwing spray (a coast). */
@@ -98,6 +100,7 @@ export const LOOKS: Record<string, TrackLook> = {
     ground: '#6b9040',
     canopy: false,
     leaves: 3,
+    litter: { colors: [0x5d7d3a, 0x8f8a4a], size: 0.36 },
     vineArches: true,
     scenery: 1,
     road: 'dirt',
@@ -130,7 +133,8 @@ export const LOOKS: Record<string, TrackLook> = {
     waterDeep: 0x2a6e62,
     ground: '#3f6e30',
     canopy: true,
-    leaves: 10,
+    leaves: 9,
+    litter: { colors: [0x2f5a30, 0x5f7d3c], size: 0.45 },
     vineArches: false,
     stream: CANOPY_STREAM,
     scenery: 1.2,
@@ -164,7 +168,8 @@ export const LOOKS: Record<string, TrackLook> = {
     waterDeep: 0x1f7fa8,
     ground: '#3f7a30',
     canopy: false,
-    leaves: 8,
+    leaves: 7,
+    litter: { colors: [0x7a6a34, 0xa07a3c], size: 0.42 },
     vineArches: false,
     scenery: 0,
     road: 'bark',
@@ -197,7 +202,8 @@ export const LOOKS: Record<string, TrackLook> = {
     waterDeep: 0x1478b8,
     ground: '#6fa843',
     canopy: false,
-    leaves: 4,
+    leaves: 3,
+    litter: { colors: [0x9a8a5c, 0xb5a878], size: 0.28 },
     waveSpray: true,
     vineArches: false,
     scenery: 0.7,

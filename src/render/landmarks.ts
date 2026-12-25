@@ -26,6 +26,15 @@ export interface Landmark {
   clears(x: number, z: number): boolean;
 }
 
+/** Where each landmark is, a close view of it, and the stretch of road (s) it is best seen from. */
+export const SIGHTS: Record<string, { at: [number, number, number]; from: [number, number, number]; s: number }> = {
+  'vine-valley': { at: [-8, 18, 152], from: [14, 14, 98], s: 60 },
+  'canopy-creek': { at: [14, 13, 160], from: [4, 11, 116], s: 54 },
+  'treetop-tangle': { at: [26, 33, -92], from: [4, 38, -56], s: 708 },
+  'coconut-cove': { at: [0, 9, -166], from: [-24, 14, -100], s: 636 },
+  'lava-run': { at: [-318, 95, -112], from: [-291, 86, -82], s: 570 },
+};
+
 type HeightAt = (x: number, z: number) => number;
 
 /** The landmark for a track, or null. */

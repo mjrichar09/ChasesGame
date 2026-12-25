@@ -6,6 +6,7 @@
  * podium in the real scene with nothing drawn over it.
  */
 
+import { faceBg, sightBg } from './faces.js';
 import { GORILLAS, type Gorilla } from '../data/gorillas.js';
 import { TRACKS } from '../data/tracks/index.js';
 import type { Difficulty } from '../sim/driver.js';
@@ -119,7 +120,7 @@ export class Menu {
     const cards = GORILLAS.map(
       (g, i) => `
         <button class="card" data-i="${i}" style="--c:${hex(g.kartColor)};--a:${hex(g.accent)}">
-          <span class="swatch" style="background:${hex(g.fur)}"></span>
+          <span class="swatch" style="${faceBg(i, hex(g.fur))}"></span>
           <span class="name">${escapeHtml(g.name)}</span>
         </button>`,
     ).join('');
@@ -127,7 +128,7 @@ export class Menu {
       <div class="select">
         <h2>CHOOSE YOUR GORILLA</h2>
         <div class="tracks">${TRACKS.map(
-          (t, i) => `<button class="track" data-t="${i}"><b>${escapeHtml(t.name)}</b><span>${escapeHtml(LOOKS[t.id]?.blurb ?? '')}</span></button>`,
+          (t, i) => `<button class="track" data-t="${i}"><i style="${sightBg(i, hex(LOOKS[t.id]?.fog ?? 0))}"></i><b>${escapeHtml(t.name)}</b><span>${escapeHtml(LOOKS[t.id]?.blurb ?? '')}</span></button>`,
         ).join('')}</div>
         <div class="who"><div class="who-name"></div><div class="who-tag"></div><div class="who-move"><b></b><span></span></div></div>
         <div class="cards">${cards}</div>
@@ -268,7 +269,7 @@ export class Menu {
         (r, i) => `
         <tr class="${r.player ? 'me' : ''}">
           <td class="p">${ordinal(i + 1)}</td>
-          <td><span class="swatch" style="background:${hex(r.gorilla.accent)}"></span>${escapeHtml(r.name ?? r.gorilla.name)}</td>
+          <td><span class="swatch" style="${faceBg(GORILLAS.findIndex((g) => g.id === r.gorilla.id), hex(r.gorilla.accent))}"></span>${escapeHtml(r.name ?? r.gorilla.name)}</td>
           <td class="t">${r.dnf ? '🔥 TOASTED' : r.time === null ? (r.racing ? '🏁 racing…' : '—') : formatTime(r.time)}</td>
         </tr>`,
       )

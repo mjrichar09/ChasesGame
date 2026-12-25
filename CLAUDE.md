@@ -140,6 +140,14 @@ Playwright. Deploys to GitHub Pages (`.github/workflows/pages.yml`).
   pose before swings, throws, spins and celebrations. The session feeds them (`Game.reactions`).
 - The finish: `ChaseCam.hero` on the player for `HERO_SHOT` s, then `trackside` once someone nears the line,
   then the podium (`render/podium.ts`), turned to whichever side of the road faces the sun. All view-only.
+- The opening: `ChaseCam.opening` runs on `sim.clock` during the countdown (landmark from `SIGHTS`, then round
+  the grid) and hands over at `OPENING`, before GO. `Hud.opening` hides the instruments meanwhile. The jump dip,
+  lens pinch (`punch`) and opening are skipped for `prefers-reduced-motion`. Never pause time for a hit: online.
+- With touch controls the item slot and swagger meter *are* the thumb buttons (`TouchControls.setItem`,
+  `setSwagger`); `.hud.touch-mode` hides the HUD's own.
+- Gorilla heads and track postcards on buttons are drawn by `render/thumbs.ts` (one a frame while a menu is up)
+  into CSS variables; markup uses `faceBg`/`sightBg` from `ui/faces.ts`, with a colour until they exist.
+- Leaves on the wind (`TrackLook.litter`) are small, dull and emitted either side of the view, never the middle.
 - Menu screens put words on the right and the gorilla on the left (`Game.menuCamera` shifts the aim); phones
   held upright stack them. Check 667x375 and 390x700 for overflow after touching the select footer.
 - Dust and smoke want low `alpha` in `fx.emit`, or they hide the player's kart.

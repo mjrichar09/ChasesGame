@@ -121,6 +121,25 @@ export class Stage {
     this.sun.target.position.copy(at);
   }
 
+  /** Draw another scene small, straight to the canvas, and take the picture away. The next frame covers it. */
+  snap(scene: THREE.Scene, camera: THREE.Camera, w: number, h: number): string {
+    const r = this.renderer;
+    const view = r.getViewport(new THREE.Vector4());
+    const k = 1 / r.getPixelRatio();
+    r.setRenderTarget(null);
+    r.setViewport(0, 0, w * k, h * k);
+    r.setScissor(0, 0, w * k, h * k);
+    r.setScissorTest(true);
+    r.render(scene, camera);
+    r.setScissorTest(false);
+    r.setViewport(view);
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    c.getContext('2d')!.drawImage(r.domElement, 0, r.domElement.height - h, w, h, 0, 0, w, h);
+    return c.toDataURL('image/jpeg', 0.86);
+  }
+
   resize(w: number, h: number): void {
     this.size = { w, h };
     this.renderer.setPixelRatio(this.pixelRatio);

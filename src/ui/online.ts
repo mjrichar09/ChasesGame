@@ -8,8 +8,10 @@
  * targets, a numeric keypad for the code, a Share button for the invite.
  */
 
+import { faceBg, sightBg } from './faces.js';
 import { GORILLAS } from '../data/gorillas.js';
 import { TRACKS } from '../data/tracks/index.js';
+import { LOOKS } from '../data/tracks/looks.js';
 import type { Difficulty } from '../sim/driver.js';
 import { MOVES, MOVE_INFO, MOVE_NAMES } from '../sim/swagger.js';
 import { MAX_PLAYERS, type Seat, type Settings } from '../net/protocol.js';
@@ -129,7 +131,7 @@ export class OnlineMenu {
       const taken = who && who.id !== v.me;
       return `
         <button class="card ${who?.id === v.me ? 'on' : ''} ${taken ? 'taken' : ''}" data-i="${i}" ${taken ? 'disabled' : ''} style="--c:${hex(gor.kartColor)};--a:${hex(gor.accent)}">
-          <span class="swatch" style="background:${hex(gor.fur)}"></span>
+          <span class="swatch" style="${faceBg(i, hex(gor.fur))}"></span>
           <span class="name">${escapeHtml(gor.name)}</span>
           ${taken ? `<span class="by">${escapeHtml(who.name)}</span>` : ''}
         </button>`;
@@ -148,7 +150,7 @@ export class OnlineMenu {
           <div class="room-code"><span>ROOM</span><b>${escapeHtml(v.code)}</b><button class="share">Invite</button></div>
           <div class="room-players">${players}${ai > 0 ? `<span class="chip ai">+${ai} AI</span>` : ''}</div>
           <div class="tracks">${TRACKS.map(
-            (t, i) => `<button class="track ${i === s.track ? 'on' : ''}" data-t="${i}" ${v.hosting ? '' : 'disabled'}><b>${escapeHtml(t.name)}</b></button>`,
+            (t, i) => `<button class="track ${i === s.track ? 'on' : ''}" data-t="${i}" ${v.hosting ? '' : 'disabled'}><i style="${sightBg(i, hex(LOOKS[t.id]?.fog ?? 0))}"></i><b>${escapeHtml(t.name)}</b></button>`,
           ).join('')}</div>
         </div>
         <div class="who"><div class="who-name">${escapeHtml(g.name)}</div><div class="who-tag">${escapeHtml(g.tagline)}</div>

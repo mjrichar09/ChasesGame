@@ -455,12 +455,12 @@ export class Vfx {
    * Leaves drifting down or embers rising round `at` (somewhere just ahead of
    * the camera), `rate` a second.
    */
-  ambient(kind: 'leaves' | 'embers', at: THREE.Vector3, rate: number): void {
-    let s = this.loops.get(kind);
+  ambient(kind: 'leaves' | 'embers', at: THREE.Vector3, rate: number, litter = LITTER, key: string = kind): void {
+    let s = this.loops.get(key);
     if (!s) {
       if (rate <= 0) return;
-      s = this.add(kind === 'leaves' ? leaves() : embers());
-      this.loops.set(kind, s);
+      s = this.add(kind === 'leaves' ? leaves(litter) : embers());
+      this.loops.set(key, s);
     }
     this.aim(s, at, null, rate);
   }
@@ -513,14 +513,18 @@ export class Vfx {
   }
 }
 
-function leaves(): ParticleSystem {
+/** Leaves when the track does not say. */
+const LITTER: { colors: [number, number]; size: number } = { colors: [0x5d7d3a, 0x8f8a4a], size: 0.26 };
+
+/** Bits of leaf on the wind: small and dull, so they never pass for something to pick up. */
+function leaves({ colors, size }: typeof LITTER): ParticleSystem {
   return stream({
     startLife: new IntervalValue(4, 6),
     startSpeed: new ConstantValue(0),
-    startSize: new IntervalValue(0.5, 0.8),
+    startSize: new IntervalValue(size * 0.5, size),
     startRotation: new IntervalValue(0, TURN),
-    startColor: new RandomColor(rgba(0x3f8f34), rgba(0xb8c94a)),
-    shape: new SphereEmitter({ radius: 16, thickness: 1, arc: TURN }),
+    startColor: new RandomColor(rgba(colors[0]), rgba(colors[1])),
+    shape: new SphereEmitter({ radius: 7, thickness: 1, arc: TURN }),
     material: material(leafTexture(false), false),
     renderMode: RenderMode.BillBoard,
     behaviors: [

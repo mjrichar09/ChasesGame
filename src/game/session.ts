@@ -12,13 +12,16 @@
  * so neither the sim nor the views need to know about each other.
  */
 
+import { setPicture } from '../ui/faces.js';
+import { SIGHTS } from '../render/landmarks.js';
+import { Thumbs } from '../render/thumbs.js';
 import * as THREE from 'three';
 import { GORILLAS, type Gorilla } from '../data/gorillas.js';
 import { TRACKS } from '../data/tracks/index.js';
 import { KART, RACE } from '../data/tuning.js';
 import { LOOKS } from '../data/tracks/looks.js';
 import { Sound, type Voice } from '../audio/sound.js';
-import { ChaseCam } from '../render/chaseCam.js';
+import { ChaseCam, SIGHT_SHOT } from '../render/chaseCam.js';
 import { Fx } from '../render/fx.js';
 import { Vfx } from '../render/vfx.js';
 import { ItemsView } from '../render/itemsView.js';
@@ -162,6 +165,7 @@ export class Game {
   private skipFinish = false;
   /** Seconds the camera has watched the finish line. */
   private lineShot = 0;
+  private readonly thumbs: Thumbs;
 
   constructor(canvas: HTMLCanvasElement, overlay: HTMLElement) {
     this.stage = new Stage(canvas);
@@ -258,6 +262,7 @@ export class Game {
     this.netBadge.hidden = true;
     overlay.appendChild(this.netBadge);
 
+    this.thumbs = new Thumbs(this.stage, setPicture);
     window.addEventListener('resize', () => this.resize());
     this.resize();
     this.menu.title();
@@ -599,9 +604,9 @@ export class Game {
     this.acc = 0;
 
     this.hud.setTrack(sim);
-    this.hud.show(true);
-    this.touch.show(TouchControls.wanted());
     this.hud.touchMode = TouchControls.wanted();
+    this.hud.show(true);
+    this.touch.show(this.hud.touchMode);
     this.menu.hide();
     this.podium.visible = false;
     this.cam.cut();
@@ -827,6 +832,7 @@ export class Game {
           if (e.kart === this.player) {
             this.hud.shout('SLIPPED!', 'bad');
             this.cam.kick(0.4);
+            this.cam.punch(0.6);
           }
           break;
         case 'parrot':
@@ -864,10 +870,15 @@ export class Game {
           this.views[e.kart]?.celebrate(1.5, true);
           this.voice('grunt', e.kart, vol);
           this.voice('ouch', e.victim, e.victim === this.player ? 1 : vol);
-          if (e.kart === this.player) this.hud.shout('WHACK!', 'good', 0.8);
+          this.views[e.victim]?.squashBy(1);
+          if (e.kart === this.player) {
+            this.hud.shout('WHACK!', 'good', 0.8);
+            this.cam.punch(0.6);
+          }
           if (e.victim === this.player) {
             this.hud.shout('OOF!', 'bad', 0.8);
             this.cam.kick(0.6);
+            this.cam.punch(1);
           }
           break;
         case 'throw':
@@ -884,10 +895,12 @@ export class Game {
           if (vol > 0 || e.victim === this.player) this.sound.play('whack', Math.max(vol, e.victim === this.player ? 1 : 0));
           this.views[e.kart]?.celebrate(1.5, true);
           this.voice('ouch', e.victim, e.victim === this.player ? 1 : vol);
+          this.views[e.victim]?.squashBy(1);
           if (e.kart === this.player) this.hud.shout('CONK!', 'good', 0.8);
           if (e.victim === this.player) {
             this.hud.shout('BONK!', 'bad', 0.8);
             this.cam.kick(0.5);
+            this.cam.punch(1);
           }
           break;
         }
@@ -932,6 +945,7 @@ export class Game {
         }
         const vol = i === this.player ? 1 : this.nearPlayer(p);
         if (vol > 0 && hard > 0.15) this.sound.play('land', vol * hard);
+        this.views[i]!.squashBy(hard);
         if (i === this.player) this.cam.kick(hard * 0.5);
       }
       this.wasAir[i] = air;
@@ -1217,7 +1231,14 @@ export class Game {
     // grows with the camera's speed, so the air looks as full at 30 m/s as at rest.
     const ahead = camPos.clone().addScaledVector(this.cam.camera.getWorldDirection(new THREE.Vector3()), 26);
     const rush = 1 + (this.viewVel[this.focusKart(sim)]?.length() ?? 0) / 6;
-    this.vfx.ambient('leaves', ahead.clone().setY(ahead.y + 5), (look?.leaves ?? 0) * rush);
+    // Leaves blow past either side, never through the middle third where the road is.
+    const cam = this.cam.camera;
+    const side = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion);
+    const half = 26 * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * cam.aspect;
+    for (const k of [-1, 1]) {
+      const at = ahead.clone().addScaledVector(side, k * Math.max(16, half * 0.66)).setY(ahead.y + 4);
+      this.vfx.ambient('leaves', at, ((look?.leaves ?? 0) / 2) * rush, look?.litter, `leaves:${sim.track.def.id}:${k}`);
+    }
     this.vfx.ambient('embers', ahead, (look?.embers ?? 0) * rush);
     if (!look?.waveSpray) return;
     // Every few seconds a wave runs in from the sea across the ford: a line
@@ -1289,6 +1310,11 @@ export class Game {
       if (k.grounded >= 2 && speed > 6 && Math.random() < speed / 40) {
         const back = new THREE.Vector3(0, -0.9, -1).applyQuaternion(view.rot).add(view.pos);
         this.fx.emit({ pos: back, count: 1, color: [0xd2b07a, 0xbf9a62], speed: [0.5, 2], dir: new THREE.Vector3(0, 0.6, 0), spread: 1, size: [0.5, 1.0], life: [0.4, 0.8], alpha: 0.4 });
+      }
+      // Revving on the grid: puffs of blue-grey smoke.
+      if (sim.phase === 'countdown' && Math.random() < dt * 9) {
+        const at = view.rig.exhaust.clone().applyQuaternion(view.rot).add(view.pos);
+        this.fx.emit({ pos: at, count: 1, color: [0x8c9096, 0xb4b8bc], speed: [1, 2.5], dir: new THREE.Vector3(0, 0.35, -1).applyQuaternion(view.rot), spread: 0.3, size: [0.35, 0.8], life: [0.4, 0.8], drag: 1, alpha: 0.35 });
       }
       if (k.boosting) {
         const ex = view.rig.exhaust.clone().applyQuaternion(view.rot).add(view.pos);
@@ -1372,12 +1398,15 @@ export class Game {
         if (this.itemsView) this.itemsView.group.visible = this.lineShot > 0;
         if (this.lineShot > 0) this.cam.trackside(sim.track, this.lineShot);
         else this.cam.hero(dt, v.pos, v.rot, sim.track, sim.progress[this.player]!.s, homeFor);
+      } else if (this.opening(sim)) {
+        // The countdown: the landmark, then round the grid.
       } else if (this.state !== 'paused') {
         const fk = sim.karts[focus]!;
         this.cam.update(dt, this.views[focus]!.pos, this.views[focus]!.rot, {
           boosting: fk.boosting,
           spinning: fk.spinning,
           flying: fk.flying,
+          airborne: fk.grounded === 0 && !fk.flying && !fk.out && fk.airTime > 0.12,
           lookBack: focus === this.player && this.controls.lookingBack,
           speed: fk.forwardSpeed,
           track: sim.track,
@@ -1387,7 +1416,9 @@ export class Game {
       this.stage.followSun(this.views[focus]!.pos, this.cam.camera);
       if (this.state === 'race') {
         this.hud.update(dt, sim, this.player, this.roster);
-        this.sound.updateEngine(dt, kart.forwardSpeed, kart.applied.throttle, kart.grounded === 0, kart.boosting);
+        // On the grid, blip the throttle in time with the kart's shaking.
+        const revs = sim.phase === 'countdown' ? 0.3 + 0.7 * Math.max(0, Math.sin(this.time * 7)) : null;
+        this.sound.updateEngine(dt, revs === null ? kart.forwardSpeed : revs * 13, revs ?? kart.applied.throttle, kart.grounded === 0, kart.boosting);
         // Wingbeats while the player is being carried.
         if (kart.flying) {
           this.flapTimer -= dt;
@@ -1410,15 +1441,26 @@ export class Game {
       this.vfx.update(dt);
       this.updateRings(dt);
     }
-    // The touch ★ shows only with a full meter.
+    // The thumb buttons double as the item slot and swagger meter.
     if (this.sim && this.state === 'race') {
-      this.touch.setSwaggerReady(this.sim.swaggerOn && this.sim.karts[this.player]!.swagger >= 100);
-      this.touch.setItem(this.sim.karts[this.player]!.item);
+      const me = this.sim.karts[this.player]!;
+      this.touch.setSwagger(this.sim.swaggerOn ? me.swagger : null, MOVE_NAMES[me.move]);
+      this.touch.setItem(me.item, me.charges);
     }
     this.venues[this.trackIndex]?.view.follow(this.cam.camera.position);
     for (const v of this.views) v.setDetail(this.cam.camera.position);
     this.fx.setViewportHeight(this.stage.renderer.domElement.height);
+    // Buttons' little pictures, one a frame, once the menu itself is up.
+    if ((this.state === 'menu' || this.state === 'results') && this.time > 0.2) this.thumbs.step();
     this.stage.render(this.cam.camera);
+  }
+
+  /** Is the opening shot running? Frames it if so. */
+  private opening(sim: RaceSim): boolean {
+    const on = sim.phase === 'countdown';
+    this.hud.opening(on && sim.clock < SIGHT_SHOT, on && sim.clock < 2);
+    const v = this.views[this.player]!;
+    return on && this.cam.opening(sim.clock, v.pos, v.rot, sim.track, SIGHTS[sim.track.def.id]);
   }
 
   /**
@@ -1457,6 +1499,7 @@ export class Game {
         view.celebrate(i === this.player ? Infinity : 3, i !== this.player);
       }
       view.rival = 0;
+      view.revving = sim.phase === 'countdown';
       let best = 6.5;
       for (const j of order) {
         if (j === i || sim.karts[j]!.out) continue;
@@ -1474,11 +1517,20 @@ export class Game {
       if (g.by < 0) return;
       g.t -= dt;
       if (g.t > 0) return;
+      const stuck = order.indexOf(g.by) < rank && pr.finishTime === null;
+      if (stuck && i === this.player) this.passNote(g.by, false);
+      else if (stuck && g.by === this.player && !sim.karts[i]!.out) this.passNote(i, true);
       const p = seen(i, g.by);
-      if (order.indexOf(g.by) < rank && p.length() < 18 && pr.finishTime === null) view.shakeFist(p.x > 0 ? 1 : -1);
+      if (stuck && p.length() < 18 && pr.finishTime === null) view.shakeFist(p.x > 0 ? 1 : -1);
       g.by = -1;
     });
     this.ranks = order;
+  }
+
+  /** Tell the player who they passed, or who passed them. */
+  private passNote(other: number, up: boolean): void {
+    const g = this.roster[other]!;
+    this.hud.passed(g, GORILLAS.findIndex((o) => o.id === g.id), this.names[other] || g.name, up);
   }
 
   /** Frame the finish podium from in front, drifting slowly. */

@@ -62,6 +62,12 @@ export class KartView {
   } | null = null;
   /** Which side a rival is alongside: 1 left, −1 right, 0 nobody (set by the session). */
   rival: -1 | 0 | 1 = 0;
+  /** On the grid, engine running: the kart shakes and strains (set by the session). */
+  revving = false;
+  /** Body squash spring: −0.2 is a fifth flatter (and wider). */
+  private squash = 0;
+  private squashV = 0;
+  private puff = 1;
   /** How much of each reaction is showing, 0..1, and what drives them. */
   private readonly mood = { air: 0, brace: 0, tuck: 0, look: 0, fist: 0 };
   private airTime = 0;
@@ -145,6 +151,25 @@ export class KartView {
 
   get celebrating(): boolean {
     return this.celebLeft > 0;
+  }
+
+  /** Landed hard or been hit (0..1): the kart squashes and springs back. */
+  squashBy(amount: number): void {
+    this.squashV -= amount * 5.5;
+  }
+
+  /** The kart as a lump of rubber: the squash spring, and shaking on the grid. */
+  private jelly(dt: number): void {
+    this.squashV += (-230 * this.squash - 15 * this.squashV) * dt;
+    this.squash = THREE.MathUtils.clamp(this.squash + this.squashV * dt, -0.32, 0.18);
+    const body = this.rig.body;
+    body.scale.set(1 - this.squash * 0.5, 1 + this.squash, 1 - this.squash * 0.5).multiplyScalar(this.puff);
+    // Each driver blips the throttle in their own time.
+    const own = this.gorilla.size * 40;
+    const rev = this.revving ? 0.35 + 0.65 * Math.max(0, Math.sin(this.moodT * 7 + own)) : 0;
+    body.position.y += Math.sin(this.moodT * 75 + own) * 0.014 * rev;
+    body.rotation.z = Math.sin(this.moodT * 61 + own) * 0.016 * rev;
+    body.rotation.x = -0.03 * rev;
   }
 
   /** Just been overtaken on this side (1 left, −1 right): shake a fist at them. */
@@ -245,7 +270,7 @@ export class KartView {
     if (s.star.visible) s.star.material.rotation = Math.sin(t * 3) * 0.3;
     // Wind-up: the kart puffs up for a beat.
     const puff = kart.moveWindup > 0 ? 1 + Math.sin((0.35 - kart.moveWindup) * 18) * 0.08 : 1;
-    this.rig.body.scale.setScalar(puff);
+    this.puff = puff;
     s.cool.visible = kart.coolTime > 0;
     if (s.cool.visible) s.cool.scale.setScalar(1 + Math.sin(t * 8) * 0.05);
     s.fire.visible = kart.noBrakesTime > 0;
@@ -483,6 +508,7 @@ export class KartView {
     }
     this.animateParrot(kart, dt);
     this.animateSwagger(kart, dt);
+    this.jelly(dt);
 
     // A spin-out or a wobble interrupts any celebrating.
     if (kart.spinning || kart.wobbleTime > 0) this.celebLeft = 0;
