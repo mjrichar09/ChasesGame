@@ -1,7 +1,7 @@
 // Run a full (1-lap, autopilot) race in headless Chromium through to the
 // results screen. Needs `npm run dev`. Usage: npx tsx tools/racecheck.ts
 import { chromium } from '@playwright/test';
-const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 const errors: string[] = [];
 page.on('pageerror', (e) => errors.push(String(e)));

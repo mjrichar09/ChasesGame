@@ -203,11 +203,11 @@ function sparkParams(life: [number, number], speed: [number, number]): Omit<Para
 
 const TRAILS: Record<TrailKind, () => ParticleSystem> = {
   // Banana-cream at the pipe, greying and thinning as it spreads.
-  boost: () => smoke([[0xfff3cf, 0], [0xe9e2d2, 0.4], [0xb9b3aa, 1]], 0.7, [1.0, 1.5], 3.2, [0.9, 1.6]),
+  boost: () => smoke([[0xfff3cf, 0], [0xe9e2d2, 0.4], [0xb9b3aa, 1]], 0.3, [0.7, 1.1], 2.4, [0.7, 1.3]),
   // Pale tyre smoke: slides, hard braking, spins.
-  tyre: () => smoke([[0xf4f1ea, 0], [0xd8d3ca, 1]], 0.55, [0.7, 1.1], 3.2, [0.7, 1.3]),
+  tyre: () => smoke([[0xf4f1ea, 0], [0xd8d3ca, 1]], 0.28, [0.55, 0.85], 2.4, [0.6, 1.1]),
   // No Brakes: the tyres are on fire.
-  burn: () => smoke([[0x8a8178, 0], [0x5a534c, 0.5], [0x46413c, 1]], 0.5, [0.9, 1.4], 3.8, [0.9, 1.5]),
+  burn: () => smoke([[0x8a8178, 0], [0x5a534c, 0.5], [0x46413c, 1]], 0.38, [0.8, 1.2], 3.0, [0.8, 1.3]),
   scrape: () => stream({ ...sparkParams([0.2, 0.45], [5, 14]), startSize: new IntervalValue(0.16, 0.28) }),
   // Granite Gus as a boulder: grit and stone chips off the road.
   chips: () =>
@@ -223,7 +223,7 @@ const TRAILS: Record<TrailKind, () => ParticleSystem> = {
       behaviors: [down(18), tumble(10)],
     }),
   // ...and the dust it grinds up, rolling out from under it.
-  rubble: () => smoke([[0xc9b48e, 0], [0xa39c90, 0.5], [0x8f897f, 1]], 0.5, [1.3, 2.0], 3, [0.8, 1.4]),
+  rubble: () => smoke([[0xc9b48e, 0], [0xa39c90, 0.5], [0x8f897f, 1]], 0.35, [1.0, 1.5], 2.6, [0.7, 1.2]),
   // Macaw feathers drifting down from the parrot overhead.
   feathers: () =>
     stream({

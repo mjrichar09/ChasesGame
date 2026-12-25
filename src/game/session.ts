@@ -265,7 +265,6 @@ export class Game {
     this.stage.resize(w, h);
     this.cam.camera.aspect = w / h;
     this.cam.camera.updateProjectionMatrix();
-    this.fx.setViewportHeight(h * this.stage.quality.pixelRatio);
   }
 
   // ---------------------------------------------------------------- menu
@@ -902,7 +901,7 @@ export class Game {
       if (this.wasAir[i] && k.grounded > 0) {
         const hard = Math.min(1, k.lastLanding / 9);
         const p = k.position;
-        this.fx.emit({ pos: new THREE.Vector3(p.x, p.y - 0.8, p.z), count: Math.round(6 + hard * 18), color: [0xc9a46c, 0xa8865a], speed: [2, 6], dir: new THREE.Vector3(0, 0.4, 0), spread: 1, size: [0.6, 1.2], life: [0.4, 0.9], gravity: 1 });
+        this.fx.emit({ pos: new THREE.Vector3(p.x, p.y - 0.8, p.z), count: Math.round(6 + hard * 18), color: [0xc9a46c, 0xa8865a], speed: [2, 6], dir: new THREE.Vector3(0, 0.4, 0), spread: 1, size: [0.6, 1.2], life: [0.4, 0.9], gravity: 1, alpha: 0.5 });
         // Big air: a ring of dust rolls out from the wheels (sawdust and
         // splinters on the treetop decks, where the drops are biggest).
         if (hard > 0.25) {
@@ -1254,7 +1253,7 @@ export class Game {
       if (p.distanceTo(camPos) < 160 && Math.random() < 0.7) {
         const lat = (Math.random() * 2 - 1) * (k.halfWidth + 6);
         p.add(new THREE.Vector3(k.r.x * lat, 0, k.r.z * lat));
-        this.fx.emit({ pos: p, count: 1, color: [0x4a3c36, 0x2e2826], speed: [1, 3], dir: new THREE.Vector3(0, 1, 0), spread: 0.3, size: [2, 3.5], life: [1.5, 2.5], drag: 0.5 });
+        this.fx.emit({ pos: p, count: 1, color: [0x4a3c36, 0x2e2826], speed: [1, 3], dir: new THREE.Vector3(0, 1, 0), spread: 0.3, size: [2, 3.5], life: [1.5, 2.5], drag: 0.5, alpha: 0.6 });
         this.fx.emit({ pos: p, count: 2, color: [0xffd23a, 0xff6a1a], speed: [3, 7], dir: new THREE.Vector3(0, 1, 0), spread: 0.6, size: [0.25, 0.5], life: [0.4, 0.9], gravity: 6 });
       }
     }
@@ -1267,7 +1266,7 @@ export class Game {
       const speed = Math.abs(k.forwardSpeed);
       if (k.grounded >= 2 && speed > 6 && Math.random() < speed / 40) {
         const back = new THREE.Vector3(0, -0.9, -1).applyQuaternion(view.rot).add(view.pos);
-        this.fx.emit({ pos: back, count: 1, color: [0xd2b07a, 0xbf9a62], speed: [0.5, 2], dir: new THREE.Vector3(0, 0.6, 0), spread: 1, size: [0.5, 1.0], life: [0.4, 0.8] });
+        this.fx.emit({ pos: back, count: 1, color: [0xd2b07a, 0xbf9a62], speed: [0.5, 2], dir: new THREE.Vector3(0, 0.6, 0), spread: 1, size: [0.5, 1.0], life: [0.4, 0.8], alpha: 0.4 });
       }
       if (k.boosting) {
         const ex = view.rig.exhaust.clone().applyQuaternion(view.rot).add(view.pos);
@@ -1335,7 +1334,7 @@ export class Game {
       const alpha = this.acc / sim.dt;
       sim.karts.forEach((k, i) => this.views[i]!.update(k, alpha, dt));
       this.placeShadows(sim);
-      this.itemsView?.update(sim.items, this.time);
+      this.itemsView?.update(sim.items, this.time, sim.track.def.lava ? (p) => sim.track.project(p.pos).s < sim.lavaS : undefined);
       if (this.state !== 'paused') this.ambientFx(sim, dt);
       const kart = sim.karts[this.player]!;
       const focus = this.focusKart(sim);
@@ -1351,7 +1350,7 @@ export class Game {
           s: sim.progress[focus]!.s,
         });
       }
-      this.stage.followSun(this.views[focus]!.pos);
+      this.stage.followSun(this.views[focus]!.pos, this.cam.camera);
       if (this.state === 'race') {
         this.hud.update(dt, sim, this.player, this.roster);
         this.sound.updateEngine(dt, kart.forwardSpeed, kart.applied.throttle, kart.grounded === 0, kart.boosting);
@@ -1382,7 +1381,9 @@ export class Game {
       this.touch.setSwaggerReady(this.sim.swaggerOn && this.sim.karts[this.player]!.swagger >= 100);
       this.touch.setItem(this.sim.karts[this.player]!.item);
     }
-    this.venues[this.trackIndex]?.view.sky?.update(this.time, this.cam.camera);
+    this.venues[this.trackIndex]?.view.follow(this.cam.camera.position);
+    for (const v of this.views) v.setDetail(this.cam.camera.position);
+    this.fx.setViewportHeight(this.stage.renderer.domElement.height);
     this.stage.render(this.cam.camera);
   }
 

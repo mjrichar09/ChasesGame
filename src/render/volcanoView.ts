@@ -14,8 +14,13 @@
 import * as THREE from 'three';
 import { Rng } from '../sim/rng.js';
 import { type Terrain, terrainHeight } from '../sim/terrain.js';
-import type { Track } from '../sim/track.js';
+import { type Track, WALL_THICK } from '../sim/track.js';
+import type { TrackLook } from '../data/tracks/looks.js';
+import { rock } from './flora.js';
+import { type GroundKind, LAVA_GLSL, groundUv, lavaGlow, lavaMaterial, terrainMaterial, waterMaterial } from './ground.js';
 import { radialTexture } from './itemsView.js';
+import { Scatter } from './scatter.js';
+import { noise } from './surfaces.js';
 import { GEO, PartBuilder, toon } from './toon.js';
 
 export interface VolcanoView {
@@ -25,11 +30,11 @@ export interface VolcanoView {
   crater: THREE.Vector3;
 }
 
-export function buildVolcanoView(track: Track, terrain: Terrain): VolcanoView {
+export function buildVolcanoView(track: Track, terrain: Terrain, look: TrackLook, scatter: Scatter): VolcanoView {
   const group = new THREE.Group();
-  group.add(terrainMesh(terrain));
-  group.add(boulders(track, terrain));
-  group.add(ocean(terrain));
+  group.add(terrainMesh(track, terrain));
+  boulders(track, terrain, look, scatter);
+  group.add(ocean(terrain, look));
   const lava = lavaStrip(track, terrain);
   group.add(lava.mesh);
   const crater = craterAndSmoke(track, terrain);
@@ -50,75 +55,80 @@ export function buildVolcanoView(track: Track, terrain: Terrain): VolcanoView {
 
 /** The volcano's colours by height: rock at the summit, ash, jungle, sand at the shore. */
 function volcanoColour(y: number, c: THREE.Color): void {
-  const rock = new THREE.Color(0x2e2624);
-  const ash = new THREE.Color(0x6b5a4c);
-  const green = new THREE.Color(0x4f7a34);
-  const sand = new THREE.Color(0xd8c38f);
+  const rock = new THREE.Color(0x564c49);
+  const ash = new THREE.Color(0x8a7468);
+  const green = new THREE.Color(0x5a5a30);
+  const sand = new THREE.Color(0xa88468);
   if (y > 95) c.copy(ash).lerp(rock, Math.min(1, (y - 95) / 30));
   else if (y > 45) c.copy(green).lerp(ash, (y - 45) / 50);
   else if (y > 3) c.copy(green);
   else c.copy(sand).lerp(green, Math.max(0, y / 3));
 }
 
+/**
+ * The terrain's points, with those under the road drawn a little lower. Road
+ * and ground share a height there, and the ground's coarse triangles would
+ * otherwise poke through the road's edge as a row of teeth. Only the drawing
+ * changes: the sim keeps its own copy.
+ */
+function tuckedUnder(track: Track, t: Terrain): Float32Array {
+  const out = t.vertices.slice();
+  for (const k of track.samples) {
+    if (!k.road) continue;
+    const hw = k.halfWidth + WALL_THICK;
+    const reach = hw + 1;
+    for (let iz = Math.max(0, Math.floor((k.p.z - reach - t.z0) / t.dx)); iz < t.nz && t.z0 + iz * t.dx <= k.p.z + reach; iz++)
+      for (let ix = Math.max(0, Math.floor((k.p.x - reach - t.x0) / t.dx)); ix < t.nx && t.x0 + ix * t.dx <= k.p.x + reach; ix++) {
+        const dx = t.x0 + ix * t.dx - k.p.x;
+        const dz = t.z0 + iz * t.dx - k.p.z;
+        if (Math.abs(dx * k.t.x + dz * k.t.z) > 1 || Math.abs(dx * k.r.x + dz * k.r.z) > hw) continue;
+        const i = (iz * t.nx + ix) * 3 + 1;
+        const road = k.p.y + (dx * k.r.x + dz * k.r.z) * k.r.y;
+        // A road passing well overhead is no reason to dig.
+        if (Math.abs(road - t.vertices[i]!) < 2.5) out[i] = Math.min(out[i]!, road - 0.9);
+      }
+  }
+  return out;
+}
+
 /** A terrain grid as a mesh, coloured by `colour(height)`; steep ground shows bare rock. */
-export function terrainMesh(t: Terrain, colour: (y: number, c: THREE.Color) => void = volcanoColour): THREE.Mesh {
+export function terrainMesh(track: Track, t: Terrain, colour: (y: number, c: THREE.Color) => void = volcanoColour, rockColor = 0x564c49, kind: GroundKind = 'volcano'): THREE.Mesh {
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(t.vertices, 3));
+  geo.setAttribute('position', new THREE.BufferAttribute(tuckedUnder(track, t), 3));
   geo.setIndex(new THREE.BufferAttribute(t.indices, 1));
   geo.computeVertexNormals();
   const colors = new Float32Array(t.vertices.length);
   const c = new THREE.Color();
-  const rock = new THREE.Color(0x2e2624);
+  const rock = new THREE.Color(rockColor);
   const normals = geo.attributes.normal as THREE.BufferAttribute;
   const rng = new Rng(17);
+  const strata = new THREE.Color();
   for (let i = 0; i < t.vertices.length / 3; i++) {
     const y = t.vertices[i * 3 + 1]!;
     colour(y, c);
     // Steep ground shows bare rock; a little noise so it is not banded.
     const steep = 1 - normals.getY(i);
-    c.lerp(rock, Math.min(0.6, steep * 1.4));
-    c.offsetHSL(0, 0, rng.range(-0.03, 0.03));
+    // Strata: bands of lighter and darker rock across the steep faces.
+    const band = 0.88 + 0.16 * Math.sin(y * 1.1 + Math.sin(t.vertices[i * 3]! * 0.05) * 2);
+    c.lerp(strata.copy(rock).multiplyScalar(band), 0.85 * THREE.MathUtils.smoothstep(steep, 0.12, 0.34));
+    c.multiplyScalar(rng.range(0.96, 1.04));
     colors.set([c.r, c.g, c.b], i * 3);
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   // World-space UVs for a noise texture, so the slopes are not one flat colour.
   const uv = new Float32Array((t.vertices.length / 3) * 2);
   for (let i = 0; i < t.vertices.length / 3; i++) {
-    uv[i * 2] = t.vertices[i * 3]! / 14;
-    uv[i * 2 + 1] = t.vertices[i * 3 + 2]! / 14;
+    uv[i * 2] = groundUv(t.vertices[i * 3]!);
+    uv[i * 2 + 1] = groundUv(t.vertices[i * 3 + 2]!);
   }
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  const mesh = new THREE.Mesh(
-    geo,
-    new THREE.MeshToonMaterial({ vertexColors: true, map: groundNoise(), gradientMap: toon(0).gradientMap }),
-  );
+  const mesh = new THREE.Mesh(geo, terrainMaterial(kind));
   mesh.receiveShadow = true;
   return mesh;
 }
 
-/** Mottled light/dark speckle that the terrain's colours are multiplied by. */
-function groundNoise(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = c.height = 256;
-  const g = c.getContext('2d')!;
-  g.fillStyle = '#ffffff';
-  g.fillRect(0, 0, 256, 256);
-  const rng = new Rng(29);
-  for (let i = 0; i < 2600; i++) {
-    const v = Math.floor(rng.range(150, 255));
-    g.fillStyle = `rgb(${v},${v},${v})`;
-    g.beginPath();
-    g.arc(rng.range(0, 256), rng.range(0, 256), rng.range(1, 5), 0, Math.PI * 2);
-    g.fill();
-  }
-  const tex = new THREE.CanvasTexture(g.canvas);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 /** Boulders strewn over the bare upper slopes, half sunk in the ash. */
-function boulders(track: Track, terrain: Terrain): THREE.InstancedMesh {
+function boulders(track: Track, terrain: Terrain, look: TrackLook, scatter: Scatter): void {
   const rng = new Rng(63);
   const list: THREE.Matrix4[] = [];
   const m = new THREE.Matrix4();
@@ -135,19 +145,23 @@ function boulders(track: Track, terrain: Terrain): THREE.InstancedMesh {
     m.compose(new THREE.Vector3(x, y - sc * 0.3, z), q, new THREE.Vector3(sc * 1.2, sc * 0.8, sc));
     list.push(m.clone());
   }
-  const inst = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), toon(0x4a403a), list.length);
-  list.forEach((mm, i) => inst.setMatrixAt(i, mm));
-  inst.castShadow = true;
-  return inst;
+  const make = (detail: 0 | 2) => {
+    const b = new PartBuilder();
+    const node = new THREE.Object3D();
+    rock(b, node, detail, { dark: look.leafDark, light: look.leafLight }, 0x5a4a44, 0.15);
+    return b.geometries(node);
+  };
+  scatter.add({ near: make(2), far: make(0) }, list, { cell: 80, cast: true, receive: true, lod: 60 });
 }
 
-export function ocean(t: Terrain): THREE.Mesh {
+export function ocean(t: Terrain, look: TrackLook): THREE.Mesh {
   const mesh = new THREE.Mesh(
     new THREE.PlaneGeometry(4000, 4000),
-    new THREE.MeshToonMaterial({ color: 0x2f8fb8, gradientMap: toon(0).gradientMap, emissive: 0x061c28 }),
+    waterMaterial({ shallow: look.waterShallow, deep: look.waterDeep, opacity: 0.86, terrain: t }),
   );
   mesh.rotation.x = -Math.PI / 2;
   mesh.position.set(t.x0 + (t.nx * t.dx) / 2, 0.4, t.z0 + (t.nz * t.dx) / 2);
+  mesh.receiveShadow = true;
   return mesh;
 }
 
@@ -191,8 +205,9 @@ function lavaStrip(track: Track, terrain: Terrain): { mesh: THREE.Mesh; uniforms
   geo.setIndex(idx);
   const uniforms = THREE.UniformsUtils.merge([
     THREE.UniformsLib.fog,
-    { front: { value: -1e9 }, time: { value: 0 } },
+    { front: { value: -1e9 }, time: { value: 0 }, glow: { value: lavaGlow() } },
   ]) as Record<string, THREE.IUniform>;
+  uniforms.noiseMap = { value: noise() };
   const mat = new THREE.ShaderMaterial({
     uniforms,
     fog: true,
@@ -202,10 +217,12 @@ function lavaStrip(track: Track, terrain: Terrain): { mesh: THREE.Mesh; uniforms
       attribute float across;
       varying float vAlong;
       varying float vAcross;
+      varying vec3 vWorld;
       #include <fog_pars_vertex>
       void main() {
         vAlong = along;
         vAcross = across;
+        vWorld = position;
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
@@ -215,21 +232,24 @@ function lavaStrip(track: Track, terrain: Terrain): { mesh: THREE.Mesh; uniforms
       uniform float time;
       varying float vAlong;
       varying float vAcross;
+      varying vec3 vWorld;
+      uniform float glow;
+      ${LAVA_GLSL}
       #include <fog_pars_fragment>
       void main() {
         float behind = front - vAlong;
-        // The flow front bulges forward in the middle.
-        float edge = behind + (1.0 - vAcross * vAcross) * 4.0;
+        // The flow front bulges forward in the middle, in slow lobes.
+        float lobes = texture2D(noiseMap, vWorld.xz / 26.0).r - 0.5;
+        float edge = behind + (1.0 - vAcross * vAcross) * 4.0 + lobes * 5.0;
         if (edge < 0.0) discard;
-        // Churning crust: a few moving waves, sharpened into cracks.
-        float w = sin(vAlong * 0.23 - time * 2.1 + vAcross * 7.0) + sin(vAlong * 0.09 + time * 1.3 - vAcross * 11.0) + sin((vAlong + vAcross * 30.0) * 0.5 - time * 3.7) * 0.5;
-        float crack = smoothstep(0.6, 1.6, abs(w));
-        vec3 crust = vec3(0.18, 0.03, 0.02);
-        vec3 molten = vec3(1.0, 0.42, 0.06);
-        vec3 col = mix(molten, crust, crack * smoothstep(0.0, 40.0, behind));
+        // Fresh and mostly molten at the front, crusting over behind.
+        float heat = 1.0 - smoothstep(0.0, 55.0, behind) * 0.85;
+        vec3 col = lavaAt(vWorld.xz, vec2(1.2, 0.4), time, heat, glow);
         // The leading edge is white-hot.
-        col = mix(vec3(1.0, 0.9, 0.45), col, smoothstep(0.0, 8.0, edge));
+        col = mix(vec3(1.0, 0.42, 0.07) * glow, col, smoothstep(0.0, 2.2, edge));
         gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
         #include <fog_fragment>
       }`,
   });
@@ -243,7 +263,7 @@ function craterAndSmoke(track: Track, terrain: Terrain): { group: THREE.Group; a
   const g = new THREE.Group();
   const h = terrainHeight(terrain, 0, 0);
   const at = new THREE.Vector3(0, Number.isNaN(h) ? track.samples[0]!.p.y + 20 : h + 1.5, 0);
-  const lake = new THREE.Mesh(new THREE.CircleGeometry(30, 32), new THREE.MeshBasicMaterial({ color: 0xff6a1a, fog: false }));
+  const lake = new THREE.Mesh(new THREE.CircleGeometry(30, 32), lavaMaterial(0.7));
   lake.rotation.x = -Math.PI / 2;
   lake.position.copy(at);
   g.add(lake);
@@ -288,13 +308,18 @@ function hutRow(track: Track, terrain: Terrain): { group: THREE.Group; update(fr
   const proto = (wall: number, roof: number) => {
     const b = new PartBuilder();
     const node = new THREE.Object3D();
-    b.add(node, GEO.cylinder, toon(wall), { pos: [0, 1.3, 0], scale: [2.2, 2.6, 2.2] });
-    b.add(node, GEO.cone, toon(roof), { pos: [0, 3.6, 0], scale: [3.1, 2.4, 3.1] });
+    b.add(node, GEO.cylinder, toon(wall, { kind: 'wood' }), { pos: [0, 1.3, 0], scale: [2.2, 2.6, 2.2] });
+    b.add(node, GEO.cone, toon(roof, { kind: 'fur' }), { pos: [0, 3.35, 0], scale: [3.2, 1.7, 3.2] });
+    b.add(node, GEO.cone, toon(roof, { kind: 'fur' }), { pos: [0, 4.1, 0], scale: [2.2, 1.7, 2.2] });
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + 0.39;
+      b.add(node, GEO.cylinder, toon(0x7a5230, { kind: 'wood' }), { pos: [Math.cos(a) * 2.2, 1.35, Math.sin(a) * 2.2], scale: [0.12, 2.7, 0.12] });
+    }
     b.add(node, GEO.box, toon(0x2a1a0e), { pos: [0, 0.9, 2.15], scale: [0.9, 1.6, 0.2] });
-    b.add(node, GEO.cylinder, toon(0x7a5230), { pos: [0, 4.9, 0], scale: [0.12, 0.6, 0.12] });
+    b.add(node, GEO.cylinder, toon(0x7a5230), { pos: [0, 5.05, 0], scale: [0.12, 0.6, 0.12] });
     return b.geometries(node);
   };
-  const fresh = proto(0xc9a06a, 0xe0c060);
+  const fresh = proto(0xc09460, 0xb8924e);
   const burnt = proto(0x3a2a22, 0x2a1d18);
   const huts: { s: number; m: THREE.Matrix4 }[] = [];
   const m = new THREE.Matrix4();

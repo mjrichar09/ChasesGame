@@ -19,7 +19,7 @@ import { type ParrotRig, animateParrot, buildParrot } from './parrot.js';
 import { contactShadow, outline, rimLight } from './polish.js';
 import { coconutModel } from './itemsView.js';
 import { type KartRig, buildKart } from './kartModel.js';
-import { GEO, PartBuilder, toon } from './toon.js';
+import { GEO, PartBuilder, lit, toon } from './toon.js';
 
 export interface KartSnapshot {
   pos: THREE.Vector3;
@@ -90,6 +90,17 @@ export class KartView {
     if (this.ink) outline(this.rig.root);
     this.shadow = contactShadow();
   }
+
+  /** Ink lines are finer than a pixel far away: leave them out there. */
+  setDetail(camera: THREE.Vector3): void {
+    const near = this.pos.distanceToSquared(camera) < 32 * 32;
+    if (!this.ink || near === this.near) return;
+    this.near = near;
+    this.rig.root.traverse((o) => {
+      if (o.userData.ink) o.visible = near;
+    });
+  }
+  private near = true;
 
   /**
    * Lay the contact shadow on the ground at `ground` (a point on the surface
@@ -442,7 +453,7 @@ function boulder(): THREE.Mesh {
     for (let k = 0; k < 3; k++) c.toArray(colors, (f + k) * 3);
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  const mesh = new THREE.Mesh(geo, new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: toon(0).gradientMap }));
+  const mesh = new THREE.Mesh(geo, lit({ vertexColors: true, kind: 'stone' }));
   mesh.castShadow = true;
   return mesh;
 }
@@ -451,13 +462,13 @@ function boulder(): THREE.Mesh {
 export function buildSnake(): THREE.Group {
   const g = new THREE.Group();
   const b = new PartBuilder();
-  const green = toon(0x4fae3a);
+  const green = toon(0x4fae3a, { kind: 'paint' });
   const belly = toon(0xd9e36a);
   const n = 9;
   for (let i = 0; i < n; i++) {
     const t = i / (n - 1);
     const r = 0.05 + t * 0.035;
-    b.add(g, GEO.sphere, i % 2 ? green : toon(0x3b8a2c), {
+    b.add(g, GEO.sphere, i % 2 ? green : toon(0x3b8a2c, { kind: 'paint' }), {
       pos: [Math.sin(t * 5) * 0.06, -0.08 - t * 0.85, Math.cos(t * 4) * 0.04],
       scale: [r, r * 1.5, r],
     });

@@ -24,6 +24,8 @@ export interface Burst {
   life: [number, number];
   gravity?: number;
   drag?: number;
+  /** Peak opacity (default 1); dust and smoke want far less, or they hide the kart. */
+  alpha?: number;
 }
 
 export class Fx {
@@ -34,6 +36,7 @@ export class Fx {
   private readonly size = new Float32Array(MAX);
   private readonly baseSize = new Float32Array(MAX);
   private readonly alpha = new Float32Array(MAX);
+  private readonly peak = new Float32Array(MAX);
   private readonly life = new Float32Array(MAX);
   private readonly maxLife = new Float32Array(MAX);
   private readonly grav = new Float32Array(MAX);
@@ -60,8 +63,9 @@ export class Fx {
         uniform float scale;
         void main() {
           vColor = color;
-          vAlpha = alpha;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          // Puffs blowing past the camera thin out instead of filling the screen.
+          vAlpha = alpha * smoothstep(1.5, 7.0, -mv.z);
           gl_PointSize = size * scale / -mv.z;
           gl_Position = projectionMatrix * mv;
         }`,
@@ -72,6 +76,8 @@ export class Fx {
         void main() {
           vec4 t = texture2D(map, gl_PointCoord);
           gl_FragColor = vec4(vColor, t.a * vAlpha);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
         }`,
       transparent: true,
       depthWrite: false,
@@ -118,6 +124,7 @@ export class Fx {
       this.maxLife[i] = this.life[i] = b.life[0] + Math.random() * (b.life[1] - b.life[0]);
       this.grav[i] = b.gravity ?? 0;
       this.drag[i] = b.drag ?? 1.5;
+      this.peak[i] = b.alpha ?? 1;
     }
   }
 
@@ -136,7 +143,7 @@ export class Fx {
       this.pos[i * 3]! += this.vel[i * 3]! * dt;
       this.pos[i * 3 + 1]! += this.vel[i * 3 + 1]! * dt;
       this.pos[i * 3 + 2]! += this.vel[i * 3 + 2]! * dt;
-      this.alpha[i] = Math.min(1, t * 2.2);
+      this.alpha[i] = Math.min(1, t * 2.2) * this.peak[i]!;
       // Puffs grow as they fade.
       this.size[i] = this.baseSize[i]! * (1.6 - t * 0.6);
     }

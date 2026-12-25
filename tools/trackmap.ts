@@ -6,7 +6,7 @@ import { TRACKS } from '../src/data/tracks/index.js';
 import { Track } from '../src/sim/track.js';
 
 mkdirSync('shots', { recursive: true });
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
 const page = await browser.newPage({ viewport: { width: 900, height: 900 } });
 for (const def of TRACKS) {
   const t = new Track(def);

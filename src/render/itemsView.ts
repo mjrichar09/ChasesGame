@@ -13,7 +13,7 @@
  */
 
 import * as THREE from 'three';
-import type { Items } from '../sim/items.js';
+import type { Items, PickupState } from '../sim/items.js';
 import { buildSnake } from './kartView.js';
 import { buildPerchedParrot } from './parrot.js';
 import { GEO, PartBuilder, toon } from './toon.js';
@@ -22,7 +22,7 @@ import { GEO, PartBuilder, toon } from './toon.js';
 function bananaBunch(): THREE.Group {
   const g = new THREE.Group();
   const b = new PartBuilder();
-  const yellow = toon(0xffd93b, { emissive: 0x3a2a00 });
+  const yellow = toon(0xffd93b, { emissive: 0x4a3400, kind: 'paint' });
   const tip = toon(0x5a3a1a);
   for (let i = 1; i < 2; i++) {
     const a = (i - 1) * 0.45;
@@ -50,7 +50,7 @@ function bananaBunch(): THREE.Group {
 export function coconutModel(glow = false): THREE.Group {
   const g = new THREE.Group();
   const b = new PartBuilder();
-  const shell = toon(0x6b4325, glow ? { emissive: 0x2a1404 } : {});
+  const shell = toon(0x7a4c2a, glow ? { emissive: 0x2a1404, kind: 'bark' } : { kind: 'bark' });
   const hair = toon(0x8a5a33);
   const dark = toon(0x3a2414);
   b.add(g, GEO.sphere, shell, { scale: [1, 0.92, 1.08] });
@@ -91,7 +91,7 @@ function coiledSnake(): THREE.Group {
 function peelMesh(): THREE.Group {
   const g = new THREE.Group();
   const b = new PartBuilder();
-  const yellow = toon(0xffd93b);
+  const yellow = toon(0xffd93b, { kind: 'paint' });
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2 + 0.3;
     b.add(g, GEO.capsule, yellow, { pos: [Math.sin(a) * 0.32, 0.06, Math.cos(a) * 0.32], rot: [Math.PI / 2, 0, -a], scale: [0.11, 0.22, 0.04] });
@@ -241,12 +241,13 @@ export class ItemsView {
     this.dropped.push({ obj, vel: vel.clone().multiplyScalar(0.55), ground, t: 0 });
   }
 
-  update(items: Items, time: number): void {
+  /** `gone`: pickups nobody can reach any more (the lava has them). */
+  update(items: Items, time: number, gone?: (p: PickupState) => boolean): void {
     const dt = this.lastTime < 0 ? 0 : Math.min(0.1, Math.max(0, time - this.lastTime));
     this.lastTime = time;
     items.pickups.forEach((p, i) => {
       const v = this.pickups[i]!;
-      v.root.visible = p.active;
+      v.root.visible = p.active && !gone?.(p);
       const bob = Math.sin(time * 2.4 + v.phase) * 0.18;
       const pulse = RING_SCALE * (1 + Math.sin(time * 4 + v.phase) * 0.08);
       for (const kind of Object.keys(v.kinds) as PickupKind[]) {

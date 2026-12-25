@@ -10,7 +10,7 @@ const mobile = process.argv.includes('--mobile');
 mkdirSync('shots', { recursive: true });
 const tag = mobile ? 'mobile' : 'desktop';
 
-const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const ctx = mobile
   ? await browser.newContext({ ...devices['iPhone 13 landscape'] })
   : await browser.newContext({ viewport: { width: 1280, height: 720 } });
