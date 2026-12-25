@@ -15,11 +15,13 @@ import type { EventState } from '../sim/events.js';
 import { TREE } from '../sim/events.js';
 import { buildTerrain, terrainHeight } from '../sim/terrain.js';
 import { type Placement, type Props, type SceneryKind, buildProps } from '../sim/props.js';
+import { TREE_REACH } from '../sim/race.js';
 import { type VolcanoView, buildVolcanoView, ocean, terrainMesh } from './volcanoView.js';
 import { roadsideTufts } from './polish.js';
 import { BRANCH_N, type Track, WALL_HEIGHT, WALL_SOLID_HEIGHT, WALL_STACK_HEIGHT, WALL_THICK, type Water, branchProfile } from '../sim/track.js';
 import { type Detail, type Greens, LEAF, broadleaf, bush, fern, flower, giantTrunk, leafClump, palm, rock } from './flora.js';
 import { ROAD_TILE, earthMaterial, lavaMaterial, plankMaterial, roadMaterial, turfMaterial, waterMaterial } from './ground.js';
+import { type Landmark, buildLandmark } from './landmarks.js';
 import { quality } from './quality.js';
 import { type PropGeo, Scatter, simple } from './scatter.js';
 import { GEO, PartBuilder, SHARED, keepUv, baked, lit, toon } from './toon.js';
@@ -75,8 +77,10 @@ export function buildTrackView(track: Track, look: TrackLook): TrackView {
   };
   if (!look.branches) group.add(roadMesh(track, look, heightAt));
   else group.add(startLine(track));
+  const landmark = buildLandmark(track.def.id, look, heightAt);
+  if (landmark) group.add(landmark.group);
   // Tree placements are shared with the sim, which makes them solid.
-  const props = buildProps(track, look, heightAt);
+  const props = thinned(buildProps(track, look, heightAt), track, landmark);
   const barriers = look.barrier === 'vines' ? vineRails(track, look) : walls(track, look, scatter);
   group.add(barriers);
   group.add(arrowBoards(track, scatter));
@@ -99,7 +103,7 @@ export function buildTrackView(track: Track, look: TrackLook): TrackView {
   group.add(startArch(track, track.startS, track.def.name.toUpperCase()));
   if (!track.closed) group.add(startArch(track, track.finishS, 'SAFE ZONE'));
   if (look.vineArches) group.add(vineArches(track, look));
-  if (look.canopy) group.add(canopy(track, props.canopyTrunks, look, scatter));
+  if (look.canopy) group.add(canopy(track, props.canopyTrunks, look, scatter, landmark));
   if (look.scenery > 0) scenery(props, look, scatter);
   if (look.tufts) roadsideTufts(track, look, scatter, heightAt);
 
@@ -127,6 +131,26 @@ export function buildTrackView(track: Track, look: TrackLook): TrackView {
       }
     },
   };
+}
+
+/**
+ * The props to draw: all but those a landmark stands on and, on phones, a
+ * third of the distant trees, which pays for it. Only ever ones out of
+ * reach — the sim makes trees near the road solid, so those must be seen.
+ */
+function thinned(props: Props, track: Track, landmark: Landmark | null): Props {
+  const reach = TREE_REACH + 1;
+  const few = !quality().rich;
+  const keep = (tree: boolean) => (p: Placement, i: number) => {
+    const inside = landmark?.clears(p.x, p.z) ?? false;
+    const spare = few && tree && i % 3 === 0;
+    if (!inside && !spare) return true;
+    const near = track.project({ x: p.x, y: p.y, z: p.z });
+    return Math.abs(near.lateral) - track.at(near.s).halfWidth <= reach;
+  };
+  const scenery = { ...props.scenery };
+  for (const kind of Object.keys(scenery) as SceneryKind[]) scenery[kind] = scenery[kind].filter(keep(kind === 'palm' || kind === 'tree'));
+  return { ...props, scenery };
 }
 
 /** Giant leafy crowns, rich close up and simple far away. */
@@ -958,7 +982,7 @@ function fords(track: Track, look: TrackLook): { mesh: THREE.Mesh; set(s0: numbe
  * through. All instanced. The leaves cast no shadows — under a closed roof
  * that would black out the road — the light shafts do the dappling instead.
  */
-function canopy(track: Track, trunks: Placement[], look: TrackLook, scatter: Scatter): THREE.Group {
+function canopy(track: Track, trunks: Placement[], look: TrackLook, scatter: Scatter, landmark: Landmark | null): THREE.Group {
   const g = new THREE.Group();
   const rng = new Rng(57);
   const m = new THREE.Matrix4();
@@ -972,9 +996,12 @@ function canopy(track: Track, trunks: Placement[], look: TrackLook, scatter: Sca
     for (let lat = -k.halfWidth - 26; lat <= k.halfWidth + 26; lat += 8.5) {
       const p = track.pointAt(s + rng.range(-2, 2), lat + rng.range(-2, 2));
       const sc = rng.range(5.5, 9);
+      const open = landmark?.clears(p.x, p.z);
       q.setFromAxisAngle(up, rng.range(0, Math.PI * 2));
       m.compose(new THREE.Vector3(p.x, k.p.y + rng.range(13, 17), p.z), q, new THREE.Vector3(sc, sc * 0.45, sc));
-      leaves[Math.floor(rng.next() * 3)]!.push(m.clone());
+      const list = leaves[Math.floor(rng.next() * 3)]!;
+      // Open to the sky over the landmark.
+      if (!open) list.push(m.clone());
     }
   }
   // Seen from below, so the roof is lit upside down: bright where it is thin.

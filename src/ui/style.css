@@ -131,8 +131,7 @@ button:focus-visible {
 }
 
 .menu[data-screen='title'],
-.menu[data-screen='pause'],
-.menu[data-screen='results'] {
+.menu[data-screen='pause'] {
   background: radial-gradient(ellipse at center, rgba(10, 30, 12, 0.15), rgba(10, 30, 12, 0.6));
 }
 
@@ -241,43 +240,41 @@ button:focus-visible {
   color: var(--ink);
 }
 
+/* Name, tagline and move sit on the right; the gorilla has the left to itself. */
 .who {
-  margin-top: auto;
-  text-align: center;
-  margin-bottom: 10px;
+  margin: auto 0;
+  align-self: flex-end;
+  width: min(46%, 520px);
+  text-align: left;
 }
 
 .who-name {
-  font: 44px var(--display);
+  font: clamp(40px, 6vw, 76px) / 0.95 var(--display);
   color: #fff;
   text-shadow: 3px 3px 0 var(--ink), -2px -2px 0 var(--ink), 2px -2px 0 var(--ink), -2px 2px 0 var(--ink);
 }
 
+.who-tag {
+  font-weight: 900;
+  font-size: 20px;
+  margin-top: 10px;
+  text-shadow: 0 2px 0 var(--ink), 0 0 10px rgba(36, 22, 10, 0.7);
+}
+
 .who-move {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-top: 6px;
-  max-width: min(92vw, 640px);
-  padding: 6px 12px;
-  border-radius: 12px;
-  background: rgba(36, 22, 10, 0.75);
-  font-size: 15px;
+  margin-top: 14px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: rgba(36, 22, 10, 0.8);
+  font-size: 16px;
   font-weight: 700;
-  text-align: left;
 }
 
 .who-move b {
-  font-family: var(--display);
-  font-weight: 400;
+  display: block;
+  font: 20px var(--display);
   color: #ffcc33;
-  white-space: nowrap;
-}
-
-.who-tag {
-  font-weight: 900;
-  font-size: 17px;
-  text-shadow: 0 2px 0 var(--ink);
+  margin-bottom: 2px;
 }
 
 .cards {
@@ -351,16 +348,97 @@ button:focus-visible {
   background: var(--banana);
 }
 
-.swagger-toggle {
-  margin-left: auto;
+.select .controls,
+.switch {
+  font-size: 15px;
+  padding: 8px 14px;
 }
 
-.keys {
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--cream);
+  background: rgba(36, 22, 10, 0.85);
+  white-space: nowrap;
+}
+
+.switch i {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  border-radius: 10px;
+  background: rgba(255, 246, 221, 0.3);
+}
+
+.switch i::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--cream);
+  transition: transform 0.12s;
+}
+
+.switch.on i {
+  background: var(--banana);
+}
+
+.switch.on i::after {
+  background: var(--ink);
+  transform: translateX(16px);
+}
+
+.select .controls {
+  margin-right: auto;
+}
+
+.controls-sheet {
+  position: absolute;
+  left: calc(16px + var(--safe-l));
+  bottom: calc(84px + var(--safe-b));
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  max-width: calc(100% - 32px - var(--safe-l) - var(--safe-r));
+  padding: 14px 18px;
+  color: var(--cream);
+  background: rgba(36, 22, 10, 0.95);
+  border: 3px solid var(--ink);
+  border-radius: 16px;
+  pointer-events: auto;
+}
+
+.controls-sheet[hidden] {
+  display: none;
+}
+
+.controls-sheet h3 {
+  font: 18px var(--display);
+  color: var(--banana);
+  margin: 0 0 6px;
+}
+
+.controls-sheet dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 4px 12px;
+  margin: 0;
   font-size: 14px;
   font-weight: 700;
-  background: rgba(36, 22, 10, 0.75);
-  border-radius: 12px;
-  padding: 8px 12px;
+}
+
+.controls-sheet dt {
+  font-weight: 900;
+  color: #ffcc33;
+}
+
+.controls-sheet dd {
+  margin: 0;
 }
 
 /* Results dock to the side so the finish podium stays in view. */
@@ -1013,6 +1091,31 @@ button:disabled {
   to { transform: translate(-50%, -50%) scale(1) rotate(-3deg); opacity: 1; }
 }
 
+/* The finish: just the picture, the callout and a way on. */
+.hud.finale > :not(.hud-callout):not(.hud-skip):not(.hud-vignette) {
+  display: none !important;
+}
+
+.hud.finale .hud-callout {
+  top: 16%;
+}
+
+.hud-skip {
+  position: absolute;
+  right: calc(20px + var(--safe-r));
+  bottom: calc(20px + var(--safe-b));
+  display: none;
+}
+
+.hud.finale .hud-skip {
+  display: block;
+  animation: appear 0.3s 1.4s both;
+}
+
+@keyframes appear {
+  from { opacity: 0; }
+}
+
 /* --------------------------------------------------------------- touch */
 
 .touch {
@@ -1142,10 +1245,6 @@ button:disabled {
   align-self: end;
 }
 
-.autogas-toggle span {
-  white-space: nowrap;
-}
-
 /* Auto gas: no GAS button; BRAKE takes its place under the thumb. */
 .touch.autogas .tb-gas {
   display: none;
@@ -1236,26 +1335,53 @@ button:disabled {
     height: 20px;
     border-width: 2px;
   }
+  /* The gorilla needs the height more than the heading does. */
   .select h2 {
-    font-size: 24px;
+    display: none;
   }
-  .who {
-    margin-bottom: 6px;
+  .tracks {
+    margin-top: 0;
+    gap: 6px;
   }
   .who-tag {
-    font-size: 13px;
+    font-size: 14px;
+    margin-top: 4px;
   }
   .who-move {
     font-size: 12px;
-    padding: 4px 8px;
-    margin-top: 3px;
+    padding: 6px 10px;
+    margin-top: 6px;
+  }
+  .who-move b {
+    font-size: 15px;
   }
   .select .big {
     font-size: 22px;
-    padding: 8px 26px;
+    padding: 6px 22px;
   }
-  .keys {
-    display: none;
+  .select .controls,
+  .switch {
+    font-size: 13px;
+    padding: 6px 9px;
+  }
+  .select-foot {
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .select-foot .difficulty {
+    padding: 4px 6px;
+    gap: 4px;
+  }
+  .select-foot .difficulty span {
+    font-size: 12px;
+  }
+  .select-foot .difficulty button {
+    font-size: 13px;
+    padding: 4px 7px;
+  }
+  .controls-sheet {
+    bottom: calc(64px + var(--safe-b));
+    padding: 10px 14px;
   }
   .panel.results {
     width: min(48vw, 380px);
@@ -1307,10 +1433,7 @@ button:disabled {
     font-size: 20px;
   }
   .who-name {
-    font-size: 30px;
-  }
-  .select-foot {
-    justify-content: center;
+    font-size: 36px;
   }
   .room-code b {
     font-size: 32px;
@@ -1343,5 +1466,78 @@ button:disabled {
   .card .by {
     font-size: 9px;
     bottom: -7px;
+  }
+}
+
+/* Held upright: words under the gorilla instead of beside it, and rows that wrap. */
+@media (orientation: portrait) and (max-width: 820px) {
+  .tracks,
+  .select-foot {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .select .controls {
+    margin-right: 0;
+  }
+  .who {
+    width: 100%;
+    margin: auto 0 10px;
+    text-align: center;
+  }
+  .cards {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* The title shares the select screen's shot: gorilla left, words right. */
+@media (orientation: landscape) {
+  .panel.title {
+    left: 71%;
+  }
+  .panel.title .logo span {
+    font-size: min(9vw, 20vh);
+  }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .panel.title {
+    gap: 6px;
+  }
+  .panel.title .big {
+    font-size: 22px;
+    padding: 7px 26px;
+  }
+}
+
+/* A room has more rows than the solo screen: share them out on a short phone. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .room-top {
+    flex-flow: row wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 4px 12px;
+  }
+  .room-top .tracks {
+    width: 100%;
+  }
+  .room .track,
+  .room-code .share {
+    padding: 3px 9px;
+    font-size: 13px;
+  }
+  .room-code b {
+    font-size: 26px;
+  }
+  .room .who-name {
+    font-size: 28px;
+  }
+  .room .who-move {
+    margin-top: 3px;
+    padding: 4px 9px;
+    font-size: 11px;
+  }
+  .room .card .swatch {
+    width: 14px;
+    height: 14px;
   }
 }

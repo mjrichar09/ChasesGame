@@ -259,7 +259,15 @@ leaves. Swiftshader stays usable for tests: check tuning with `--mobile` first.
 - No external assets, fonts or new dependencies.
 - No random per frame shimmer: wind and water are smooth functions of time.
 
-## 16. Build order
+## 16. Landmarks
+
+One per track, over 25 m tall or 50 m long, standing where the course points at it for a stretch:
+Vine Valley a gorilla's head in rock beyond the start straight; Canopy Creek a waterfall in a
+shaft of light; Treetop Tangle a lantern-lit treehouse village; Coconut Cove the wrecked
+freighter the karts were built from; Lava Run burning watchtowers. The silhouette must be
+nameable at 150 m through the haze. Faces need the sun on them: it stands toward +X +Z on every track.
+
+## 17. Build order
 
 1. Material factory, tone mapping, environment, palette, horizon = fog. 2. Road and bark shader.
 3. Sky and clouds, ridges. 4. Leaf clumps, trunks, canopy, chunking. 5. Shadows, MSAA, post.

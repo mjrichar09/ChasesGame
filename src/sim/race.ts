@@ -90,7 +90,7 @@ export type Role = 'solo' | 'host' | 'client';
 const PROXY_LAVA_GRACE = 5;
 
 /** Trees further than this beyond the road edge, m, are not solid. */
-const TREE_REACH = 18;
+export const TREE_REACH = 18;
 
 export class RaceSim {
   readonly track: Track;

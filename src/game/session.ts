@@ -23,9 +23,10 @@ import { Fx } from '../render/fx.js';
 import { Vfx } from '../render/vfx.js';
 import { ItemsView } from '../render/itemsView.js';
 import { KartView } from '../render/kartView.js';
+import { STEPS, turntable, winnersStage } from '../render/podium.js';
 import { Stage } from '../render/scene.js';
 import { type TrackView, buildTrackView } from '../render/trackView.js';
-import { toon } from '../render/toon.js';
+import { SHARED } from '../render/toon.js';
 import { AiDriver, type Difficulty, fieldLevels, personality } from '../sim/driver.js';
 import { MOVES, MOVE_NAMES, SWAGGER } from '../sim/swagger.js';
 import { type DriverInput, NEUTRAL_INPUT } from '../sim/input.js';
@@ -154,6 +155,13 @@ export class Game {
   /** The finish podium: top three, standing and celebrating, behind the results. */
   private finishPodium: THREE.Group | null = null;
   private finishViews: KartView[] = [];
+  /** Karts over the line (they celebrate once), the last standings, and who is owed a fist. */
+  private readonly home = new Set<number>();
+  private ranks: number[] = [];
+  private grudges: { by: number; t: number }[] = [];
+  private skipFinish = false;
+  /** Seconds the camera has watched the finish line. */
+  private lineShot = 0;
 
   constructor(canvas: HTMLCanvasElement, overlay: HTMLElement) {
     this.stage = new Stage(canvas);
@@ -175,6 +183,7 @@ export class Game {
     this.hud = new Hud(overlay);
     this.hud.show(false);
     this.hud.onPause = () => this.togglePause();
+    this.hud.onSkip = () => (this.skipFinish = true);
     // Leaving the page (another tab, another app, screen locked) silences
     // everything and pauses a race in progress; it waits on the pause menu.
     // Online the race can't wait: the host's AI drives for a player who's away.
@@ -287,12 +296,7 @@ export class Game {
   }
 
   private buildPodium(): void {
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.9, 0.6, 28), toon(0x8a5a33));
-    const top = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 2.5, 0.12, 28), toon(0xf2c14e));
-    top.position.y = 0.36;
-    base.add(top);
-    base.receiveShadow = true;
-    this.podium.add(base);
+    this.podium.add(turntable());
     this.stage.scene.add(this.podium);
   }
 
@@ -582,6 +586,10 @@ export class Game {
     });
     this.itemsView = new ItemsView(sim.items);
     this.raceGroup.add(this.itemsView.group);
+    this.home.clear();
+    this.ranks = [];
+    this.grudges = sim.karts.map(() => ({ by: -1, t: 0 }));
+    this.skipFinish = false;
     this.wasAir = sim.karts.map(() => false);
     this.warned2.clear();
     this.wasWet = sim.karts.map(() => false);
@@ -683,13 +691,20 @@ export class Game {
       const place = sim.position(this.player);
       this.voice(place <= 3 ? 'hoot' : 'grunt', this.player, 1);
       this.hud.shout(place === 1 ? 'YOU WIN!' : `FINISHED ${place}${['st', 'nd', 'rd'][place - 1] ?? 'th'}`, 'finish', 3);
+      this.hud.finale(true);
+      this.touch.show(false);
+      this.cam.cut();
+      this.skipHeld = human.item;
     }
     // Toasted: watch the rest of the race from the leader's tail (item skips
-    // to the results). Finished: the results follow shortly.
-    const skip = playerPr.dnf && human.item && !this.skipHeld;
+    // to the results). Finished: your gorilla gets its moment, then the rest
+    // are seen home for a few seconds, unless skipped.
+    const since = this.playerFinishedAt === null ? 0 : this.time - this.playerFinishedAt;
+    const skip = this.skipFinish || (human.item && !this.skipHeld && (playerPr.dnf || since > 1.4));
     this.skipHeld = human.item;
     const wait = playerPr.dnf ? 240 : 10;
-    if (this.playerFinishedAt !== null && (sim.allFinished || skip || this.time - this.playerFinishedAt > wait)) {
+    const done = sim.allFinished && (playerPr.dnf || since > HERO_SHOT);
+    if (this.playerFinishedAt !== null && (done || skip || since > wait)) {
       this.showResults();
     }
   }
@@ -702,39 +717,31 @@ export class Game {
     this.hud.show(false);
     this.menu.results(this.resultRows(), this.mode);
     this.resultsKey = this.resultsSig();
-    // Only karts that actually finished get a step.
-    this.buildFinishPodium(sim.standings().filter((i) => sim.progress[i]!.finishTime !== null).slice(0, 3));
+    const order = sim.standings();
+    // Alone, the rest are placed as they stand. Online the race is still being run, so only the finished get a step.
+    const top = order.filter((i) => !sim.progress[i]!.dnf && (this.mode === 'solo' || sim.progress[i]!.finishTime !== null)).slice(0, 3);
+    this.buildFinishPodium(top, order.filter((i) => !top.includes(i) && !sim.progress[i]!.dnf));
   }
 
   /**
-   * A three-step podium by the start line with the top three standing up in
-   * their karts, each doing their celebration. The race is hidden behind it.
+   * A podium of crates, logs and tyres by the start line, the top three
+   * standing up in their karts on it, each doing their celebration, and the
+   * rest parked round it. The race itself is hidden.
    */
-  private buildFinishPodium(top: number[]): void {
+  private buildFinishPodium(top: number[], rest: number[]): void {
     const group = new THREE.Group();
     const venue = this.venues[this.trackIndex]!.track;
     // By the start line of a loop; past the finish of a point-to-point.
     const k = venue.at(venue.closed ? -30 : venue.finishS + 22);
     group.position.set(k.p.x, k.p.y, k.p.z);
-    // Face back down the straight, toward where the camera will be.
-    group.rotation.y = Math.atan2(k.t.x, k.t.z) + Math.PI;
-    const steps = [
-      { x: 0, h: 1.7, color: 0xf2c14e },
-      // Seen from the camera, 2nd stands on the left and 3rd on the right.
-      { x: -3.6, h: 1.2, color: 0xc9cdd3 },
-      { x: 3.6, h: 0.8, color: 0xc98a4b },
-    ];
+    // Face along the road, whichever way has the sun on their faces.
+    const sun = SHARED.uSunDir.value;
+    const facing = k.t.x * sun.x + k.t.z * sun.z >= 0 ? 0 : Math.PI;
+    group.rotation.y = Math.atan2(k.t.x, k.t.z) + facing;
+    group.add(winnersStage(top.length));
     this.finishViews = [];
     top.forEach((kartIndex, place) => {
-      const step = steps[place]!;
-      const block = new THREE.Mesh(new THREE.BoxGeometry(3.2, step.h, 3.2), toon(step.color));
-      block.position.set(step.x, step.h / 2, 0);
-      block.castShadow = true;
-      block.receiveShadow = true;
-      group.add(block);
-      const label = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.0), new THREE.MeshBasicMaterial({ map: textTexture(String(place + 1), '#2a1a0e', '#fff6dd'), transparent: true }));
-      label.position.set(step.x, step.h * 0.5, 1.61);
-      group.add(label);
+      const step = STEPS[place]!;
       const view = new KartView(this.roster[kartIndex]!, { ink: this.stage.quality.ink });
       view.restPose();
       view.object.position.set(step.x, step.h + 1.0, 0);
@@ -744,11 +751,25 @@ export class Game {
       for (let i = 0; i < place; i++) view.animateIdle(0.37);
       this.finishViews.push(view);
       if (kartIndex === this.player) {
-        const you = new THREE.Sprite(new THREE.SpriteMaterial({ map: textTexture('YOU', '#ffd93b', '#2a1a0e'), depthTest: false }));
-        you.scale.set(1.8, 1.8, 1);
-        you.position.set(step.x, step.h + 4.6, 0);
+        const you = new THREE.Mesh(new THREE.CircleGeometry(0.42, 28), new THREE.MeshBasicMaterial({ map: textTexture('YOU', '#ffd93b', '#2a1a0e'), transparent: true }));
+        you.position.set(step.x + 1.05, step.h / 2 - 0.08, 1.95);
         group.add(you);
       }
+    });
+    // The others, drawn up around it and turned to watch.
+    const flip = facing ? -1 : 1;
+    rest.slice(0, CROWD.length).forEach((kartIndex, i) => {
+      const [x, z] = CROWD[i]!;
+      const view = new KartView(this.roster[kartIndex]!, { ink: this.stage.quality.ink });
+      view.restPose();
+      const here = venue.at(venue.closed ? -30 + z * flip : venue.finishS + 22 + z * flip);
+      // Group +X is the road's left when it faces along the road.
+      view.object.position.set(x, here.p.y - here.r.y * x * flip - k.p.y + 1, z);
+      view.object.rotation.y = Math.atan2(-x, 1.5 - z);
+      group.add(view.object);
+      view.celebrate(Infinity, true);
+      for (let j = 0; j < i; j++) view.animateIdle(0.53);
+      this.finishViews.push(view);
     });
     this.raceGroup.visible = false;
     this.finishPodium = group;
@@ -989,6 +1010,7 @@ export class Game {
       const smp = t.at(pr.s);
       if (k.out || !smp.road || Math.abs(pr.lateral) > smp.halfWidth + 1) {
         view.shadow.visible = false;
+        view.clearance = 99;
         return;
       }
       const p = t.pointAt(pr.s, pr.lateral);
@@ -1332,13 +1354,25 @@ export class Game {
       this.fireworks(dt);
     } else if (sim) {
       const alpha = this.acc / sim.dt;
+      if (this.state !== 'paused') this.reactions(sim, dt);
       sim.karts.forEach((k, i) => this.views[i]!.update(k, alpha, dt));
       this.placeShadows(sim);
       this.itemsView?.update(sim.items, this.time, sim.track.def.lava ? (p) => sim.track.project(p.pos).s < sim.lavaS : undefined);
       if (this.state !== 'paused') this.ambientFx(sim, dt);
       const kart = sim.karts[this.player]!;
       const focus = this.focusKart(sim);
-      if (this.state !== 'paused') {
+      const homeFor = this.playerFinishedAt === null || sim.progress[this.player]!.dnf ? -1 : this.time - this.playerFinishedAt;
+      if (homeFor >= 0) {
+        // Over the line: a low shot of the player, then the rest coming home.
+        const v = this.views[this.player]!;
+        const near = sim.karts.some((k, i) => !k.out && sim.progress[i]!.finishTime === null && sim.raceLength - sim.progress[i]!.dist < 75);
+        if (homeFor < HERO_SHOT) this.lineShot = 0;
+        else if (near || this.lineShot > 0) this.lineShot += dt;
+        // Nothing may float between the lens and the gorilla.
+        if (this.itemsView) this.itemsView.group.visible = this.lineShot > 0;
+        if (this.lineShot > 0) this.cam.trackside(sim.track, this.lineShot);
+        else this.cam.hero(dt, v.pos, v.rot, sim.track, sim.progress[this.player]!.s, homeFor);
+      } else if (this.state !== 'paused') {
         const fk = sim.karts[focus]!;
         this.cam.update(dt, this.views[focus]!.pos, this.views[focus]!.rot, {
           boosting: fk.boosting,
@@ -1407,6 +1441,46 @@ export class Game {
     return lead;
   }
 
+  /** What the gorillas have to react to: rivals alongside, being overtaken, getting home. */
+  private reactions(sim: RaceSim, dt: number): void {
+    const to = new THREE.Vector3();
+    const back = new THREE.Quaternion();
+    const order = sim.standings();
+    /** Where kart `j` is as seen from kart `i` (+X is its left). */
+    const seen = (i: number, j: number) =>
+      to.copy(this.views[j]!.pos).sub(this.views[i]!.pos).applyQuaternion(back.copy(this.views[i]!.rot).invert());
+    order.forEach((i, rank) => {
+      const view = this.views[i]!;
+      const pr = sim.progress[i]!;
+      if (pr.finishTime !== null && !this.home.has(i)) {
+        this.home.add(i);
+        view.celebrate(i === this.player ? Infinity : 3, i !== this.player);
+      }
+      view.rival = 0;
+      let best = 6.5;
+      for (const j of order) {
+        if (j === i || sim.karts[j]!.out) continue;
+        const p = seen(i, j);
+        const d = Math.hypot(p.x, p.z);
+        if (d < best && Math.abs(p.x) > 1.4 && Math.abs(p.z) < 4.5) {
+          best = d;
+          view.rival = p.x > 0 ? 1 : -1;
+        }
+      }
+      // Passed: once it has stuck for half a second, and if they are still close enough to hear about it.
+      const g = this.grudges[i]!;
+      const was = this.ranks.indexOf(i);
+      if (was >= 0 && rank > was && sim.raceTime > 4) Object.assign(g, { by: order[rank - 1]!, t: 0.5 });
+      if (g.by < 0) return;
+      g.t -= dt;
+      if (g.t > 0) return;
+      const p = seen(i, g.by);
+      if (order.indexOf(g.by) < rank && p.length() < 18 && pr.finishTime === null) view.shakeFist(p.x > 0 ? 1 : -1);
+      g.by = -1;
+    });
+    this.ranks = order;
+  }
+
   /** Frame the finish podium from in front, drifting slowly. */
   private podiumCamera(): void {
     const g = this.finishPodium!;
@@ -1415,13 +1489,13 @@ export class Game {
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(g.quaternion);
     const sway = Math.sin(this.time * 0.3) * 2.5;
     const portrait = cam.aspect < 1;
-    const dist = portrait ? 17 : 11.5;
+    const dist = portrait ? 21 : 17.5;
     // Aim to the podium's right so it sits in the left half, clear of the results panel.
-    const aim = g.position.clone().addScaledVector(right, 4.2);
+    const aim = g.position.clone().addScaledVector(right, portrait ? 0 : cam.aspect > 1.9 ? 7.5 : 5.2);
     cam.position.copy(aim).addScaledVector(fwd, dist).addScaledVector(right, sway);
-    cam.position.y += 3.6;
-    cam.lookAt(aim.x, aim.y + 2.6, aim.z);
-    cam.fov = 55;
+    cam.position.y += 2.5;
+    cam.lookAt(aim.x, aim.y + 3.1, aim.z);
+    cam.fov = 50;
     cam.updateProjectionMatrix();
     this.stage.followSun(g.position);
   }
@@ -1446,10 +1520,16 @@ export class Game {
     }
     const cam = this.cam.camera;
     const portrait = cam.aspect < 1;
-    const r = portrait ? 9.5 : 6.5;
-    cam.position.set(p.x + Math.sin(0.6) * r, p.y + 2.6, p.z + Math.cos(0.6) * r);
-    cam.lookAt(p.x, p.y + 1.6 - (portrait ? 0.6 : 0), p.z);
-    cam.fov = 55;
+    // A phone's rows of buttons take more of the height: stand further back.
+    const r = portrait ? 12 : cam.aspect > 1.9 ? 8.3 : 7.6;
+    // The words are on the right, so the gorilla stands to the left of the frame.
+    const half = Math.tan(THREE.MathUtils.degToRad(25)) * r * cam.aspect;
+    const aside = portrait ? 0 : half * 0.42;
+    const ax = p.x + Math.cos(0.6) * aside;
+    const az = p.z - Math.sin(0.6) * aside;
+    cam.position.set(ax + Math.sin(0.6) * r, p.y + 2.5, az + Math.cos(0.6) * r);
+    cam.lookAt(ax, p.y + (portrait ? 0.1 : 1.35), az);
+    cam.fov = 50;
     cam.updateProjectionMatrix();
     this.stage.followSun(p);
   }
@@ -1497,6 +1577,11 @@ function nameTag(name: string): THREE.Sprite {
   sprite.scale.set(3.2, 0.8, 1);
   sprite.position.set(0, 3.1, 0);
   sprite.renderOrder = 10;
+  // On the grid a rival can be right behind the lens: fade the tag out before it fills the screen.
+  const at = new THREE.Vector3();
+  sprite.onBeforeRender = (_r, _s, camera) => {
+    sprite.material.opacity = THREE.MathUtils.clamp((at.setFromMatrixPosition(sprite.matrixWorld).distanceTo(camera.position) - 4) / 4, 0, 1);
+  };
   return sprite;
 }
 
@@ -1525,6 +1610,11 @@ function loadDifficulty(): Difficulty {
   }
   return 'normal';
 }
+
+/** Seconds the finish stays on the player before turning to the others. */
+const HERO_SHOT = 4.6;
+/** Where the karts off the podium park, in its frame (+Z toward the camera). */
+const CROWD: readonly [number, number][] = [[-6.6, 4.4], [-9.2, 0.4], [6.6, 4.4], [-8.4, -4.6], [9.2, 0.4]];
 
 /** Lap (0-based) from which the music plays faster, and how much faster. */
 const MUSIC_FAST_LAP = 2;

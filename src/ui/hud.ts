@@ -45,6 +45,8 @@ export class Hud {
   touchMode = false;
   /** The on-screen pause button (the only way to pause on a phone). */
   onPause: (() => void) | null = null;
+  /** Skip the finish and go to the results. */
+  onSkip: (() => void) | null = null;
 
   constructor(parent: HTMLElement) {
     this.root = document.createElement('div');
@@ -68,6 +70,7 @@ export class Hud {
       <div class="hud-speedlines"></div>
       <div class="hud-vignette"></div>
       <button class="hud-pause" aria-label="Pause">⏸</button>
+      <button class="hud-skip">Results ▸</button>
       <div class="hud-center"></div>
       <div class="hud-callout"></div>`;
     parent.appendChild(this.root);
@@ -85,12 +88,19 @@ export class Hud {
     this.map = q('.hud-map') as HTMLCanvasElement;
     this.lava = q('.hud-lava');
     q('.hud-pause').addEventListener('click', () => this.onPause?.());
+    q('.hud-skip').addEventListener('click', () => this.onSkip?.());
     this.heat = q('.hud-heat');
     this.lines = q('.hud-speedlines');
   }
 
   show(on: boolean): void {
     this.root.style.display = on ? '' : 'none';
+    this.finale(false);
+  }
+
+  /** Over the line: clear the instruments away and leave the picture (and the callouts). */
+  finale(on: boolean): void {
+    this.root.classList.toggle('finale', on);
   }
 
   /** Bake the track outline into a path once per race. */

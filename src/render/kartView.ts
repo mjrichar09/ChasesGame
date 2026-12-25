@@ -60,6 +60,18 @@ export class KartView {
     fire: THREE.Mesh;
     rock: THREE.Mesh;
   } | null = null;
+  /** Which side a rival is alongside: 1 left, −1 right, 0 nobody (set by the session). */
+  rival: -1 | 0 | 1 = 0;
+  /** How much of each reaction is showing, 0..1, and what drives them. */
+  private readonly mood = { air: 0, brace: 0, tuck: 0, look: 0, fist: 0 };
+  private airTime = 0;
+  /** Height off the road, m (large over a gap). */
+  clearance = 0;
+  private glance = 0;
+  private glanceSide = 0;
+  private fistLeft = 0;
+  private fistSide: -1 | 1 = 1;
+  private moodT = 0;
   /** Seconds the gorilla has been doing its show-off. */
   private lastShowOff = 0;
   /** Seconds since the lava took this kart (−1 while racing). */
@@ -109,6 +121,7 @@ export class KartView {
    */
   placeShadow(ground: THREE.Vector3, normal: THREE.Vector3): void {
     const height = Math.max(0, this.pos.y - ground.y - 0.9);
+    this.clearance = height;
     const f = Math.max(0, 1 - height / 8);
     this.shadow.visible = f > 0.02 && this.rig.root.visible;
     this.shadow.position.copy(ground).addScaledVector(normal, 0.06);
@@ -132,6 +145,72 @@ export class KartView {
 
   get celebrating(): boolean {
     return this.celebLeft > 0;
+  }
+
+  /** Just been overtaken on this side (1 left, −1 right): shake a fist at them. */
+  shakeFist(side: -1 | 1): void {
+    if (this.fistLeft > 0) return;
+    this.fistLeft = 1.3;
+    this.fistSide = side;
+  }
+
+  /**
+   * What the gorilla makes of the race: arms up and off the seat in the air,
+   * a crouch before the landing, a tuck under boost, a glance at whoever is
+   * alongside, a fist for whoever just got past. Blended over the driving
+   * pose; swings, throws, spins and celebrations then draw over it.
+   */
+  private react(kart: Kart, dt: number): void {
+    const g = this.rig.gorilla;
+    const m = this.mood;
+    this.moodT += dt;
+    this.airTime = kart.grounded === 0 && !kart.flying ? this.airTime + dt : 0;
+    // About to touch down: the height left is less than a quarter-second's fall.
+    const fall = -this.curr.vel.y;
+    const landing = this.airTime > 0.1 && fall > 2 && this.clearance < fall * 0.24;
+    const up = this.airTime > 0.14 && !landing && !kart.spinning;
+    // A look across, held a moment, then eyes front for a while.
+    this.glance -= dt;
+    if (this.rival !== 0 && this.glance < -1.6) {
+      this.glance = 0.9;
+      this.glanceSide = this.rival;
+    }
+    this.fistLeft = Math.max(0, this.fistLeft - dt);
+    const damp = THREE.MathUtils.damp;
+    m.air = damp(m.air, up ? 1 : 0, up ? 9 : 16, dt);
+    m.brace = damp(m.brace, landing ? 1 : 0, landing ? 22 : 7, dt);
+    m.tuck = damp(m.tuck, kart.boosting && !up ? 1 : 0, 7, dt);
+    m.look = damp(m.look, this.glance > 0 ? this.glanceSide : 0, 9, dt);
+    m.fist = damp(m.fist, this.fistLeft > 0 ? 1 : 0, 12, dt);
+
+    const blend = (i: number, w: number, x: number, z: number, ex: number, ez = 0) => {
+      const a = g.arms[i]!.rotation;
+      const e = g.elbows[i]!.rotation;
+      a.set(a.x + (x - a.x) * w, a.y * (1 - w), a.z + (z - a.z) * w);
+      e.set(e.x + (ex - e.x) * w, e.y * (1 - w), e.z + (ez - e.z) * w);
+    };
+    if (m.air > 0.01) {
+      const t = this.moodT * 13;
+      for (let i = 0; i < 2; i++) {
+        const side = i === 0 ? 1 : -1;
+        blend(i, m.air, -0.25 + Math.sin(t + i * 2) * 0.12, side * (2.55 + Math.sin(t * 0.8 + i) * 0.16), 0, side * 0.35);
+      }
+    }
+    g.torso.rotation.x = m.tuck * 0.34 + m.brace * 0.42 - m.air * 0.16;
+    g.head.rotation.x = -m.tuck * 0.26 - m.brace * 0.1 - m.air * 0.12;
+    g.torso.position.y -= m.brace * 0.05;
+    g.head.rotation.y += m.look * 1.0;
+    if (m.fist > 0.01) {
+      const i = this.fistSide === 1 ? 0 : 1;
+      const pump = Math.sin(this.moodT * 22);
+      blend(i, m.fist, -1.9 + pump * 0.22, this.fistSide * 0.55, -1.0 - pump * 0.4);
+      g.head.rotation.y += (this.fistSide * 0.7 - g.head.rotation.y) * m.fist;
+    }
+  }
+
+  /** How far the gorilla is out of its seat, m. */
+  private get lift(): number {
+    return this.mood.air * 0.26;
   }
 
   /** Swagger: the full-meter star, the wind-up bounce, and each move's look while it lasts. */
@@ -241,14 +320,14 @@ export class KartView {
   private applyCelebration(dt: number): void {
     const g = this.rig.gorilla;
     if (this.celebLeft <= 0) {
-      g.root.position.y = this.seatY;
+      g.root.position.y = this.seatY + this.lift;
       return;
     }
     this.celebT += dt;
     this.celebLeft -= dt;
     // Ease in over 0.2 s, out over the last 0.3 s.
     const w = Math.min(1, this.celebT / 0.2, this.celebLeft / 0.3);
-    celebrate(g, this.gorilla.celebration, this.celebT, w, this.celebSeated, this.seatY);
+    celebrate(g, this.gorilla.celebration, this.celebT, w, this.celebSeated, this.seatY + this.lift);
   }
 
   /**
@@ -358,6 +437,7 @@ export class KartView {
       g.elbows[i]!.rotation.copy(rest.elbow);
       g.arms[i]!.rotation.x += (i === 0 ? 1 : -1) * kart.steerAngle * 0.5;
     }
+    this.react(kart, dt);
 
     // Snake: held in the right fist, swung out to either side.
     this.snake.visible = kart.item === 'snake' || kart.swingSide !== 0;

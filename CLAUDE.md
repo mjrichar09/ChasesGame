@@ -133,6 +133,15 @@ Playwright. Deploys to GitHub Pages (`.github/workflows/pages.yml`).
 - Instanced scenery goes through `Scatter` (`scatter.ts`): cells, LOD and reach.
 - The drawn road is finer than the physics road, and terrain under it is tucked down
   (`tuckedUnder` in `volcanoView.ts`): sharing a height made teeth and stripes along the edges.
+- Landmarks (`render/landmarks.ts`): one per track, render-only and not solid, so keep them more than
+  `TREE_REACH` from the road edge. `thinned` in `trackView.ts` hides trees inside them (and, on phones, a
+  third of the distant ones) but never a tree the sim makes solid.
+- Gorilla reactions (`KartView.react`: airborne, bracing, boost tuck, glance, fist) blend over the driving
+  pose before swings, throws, spins and celebrations. The session feeds them (`Game.reactions`).
+- The finish: `ChaseCam.hero` on the player for `HERO_SHOT` s, then `trackside` once someone nears the line,
+  then the podium (`render/podium.ts`), turned to whichever side of the road faces the sun. All view-only.
+- Menu screens put words on the right and the gorilla on the left (`Game.menuCamera` shifts the aim); phones
+  held upright stack them. Check 667x375 and 390x700 for overflow after touching the select footer.
 - Dust and smoke want low `alpha` in `fx.emit`, or they hide the player's kart.
 - `npx tsx tools/looks.ts <tag> [--t=12,30] [--tracks=0,3] [--mobile] [--menu]` shoots every
   track at fixed race times and prints draw calls and triangles; `tools/portraits.ts` shoots the
