@@ -4,7 +4,7 @@
 // Teleport the player (autopilot) to just before a spot and screenshot it.
 import { chromium } from '@playwright/test';
 const [track, s, lat, tag] = [Number(process.argv[2]), Number(process.argv[3]), Number(process.argv[4] ?? 0), process.argv[5] ?? 'spot'];
-const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const b = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const p = await b.newPage({ viewport: { width: 1280, height: 720 } });
 const errors: string[] = [];
 p.on('pageerror', (e) => errors.push(String(e)));

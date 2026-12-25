@@ -118,11 +118,42 @@ Playwright. Deploys to GitHub Pages (`.github/workflows/pages.yml`).
   leaflet triangles, lumpy leaf clumps) and instanced by `trackView.scenery`; keep them
   inside the trunk/crown envelopes `sim/props.ts` makes solid. Karts (`render/kartModel.ts`)
   have seats and stub axles; never leave two faces flush (the crate's slats flickered).
-- Looks: `render/polish.ts` (rim light, ink outlines on desktop, contact shadows,
-  clouds/sun, roadside tufts); `Stage.render` runs bloom + grade + vignette on
-  desktop only (`Quality.post`). Headless SwiftShader is very slow with post on —
-  use a phone viewport (`--mobile`) for quick visual checks.
-- `npx tsx tools/looks.ts <tag>` shoots every track at a fixed moment; `tools/sheet.ts` tiles shots.
+- The look is specified in `docs/art-direction.md`. `render/quality.ts` picks one tier per
+  device: *rich* (desktop: PBR, sky reflections, shadows, ink, bloom and grade) or phone
+  (Lambert, no shadows, no post). **A browser screen under 820 px tall gets the phone tier**,
+  so a Playwright page needs `screen: 1920x1080` as well as a viewport to show the desktop
+  look (`tools/looks.ts` and `tools/portraits.ts` set it; the others show the phone tier).
+- Materials: `toon(color, { kind })` (`render/toon.ts`) through `PartBuilder`, which bakes
+  colour into vertices so parts share materials. Geometry that already carries colours and is
+  instanced directly takes `baked(kind)`: plain `toon(0xffffff)` draws it white. Procedural
+  textures are in `surfaces.ts`; road, turf, terrain, water and lava shaders in `ground.ts`.
+- Shader rules: `smoothstep` with reversed edges is undefined in GLSL (use `1.0 - smoothstep`);
+  custom ShaderMaterials need the tonemapping, colorspace and fog includes; the sky's horizon
+  is the fog colour (`sky.ts` patches fog), so change them together.
+- Instanced scenery goes through `Scatter` (`scatter.ts`): cells, LOD and reach.
+- The drawn road is finer than the physics road, and terrain under it is tucked down
+  (`tuckedUnder` in `volcanoView.ts`): sharing a height made teeth and stripes along the edges.
+- Landmarks (`render/landmarks.ts`): one per track, render-only and not solid, so keep them more than
+  `TREE_REACH` from the road edge. `thinned` in `trackView.ts` hides trees inside them (and, on phones, a
+  third of the distant ones) but never a tree the sim makes solid.
+- Gorilla reactions (`KartView.react`: airborne, bracing, boost tuck, glance, fist) blend over the driving
+  pose before swings, throws, spins and celebrations. The session feeds them (`Game.reactions`).
+- The finish: `ChaseCam.hero` on the player for `HERO_SHOT` s, then `trackside` once someone nears the line,
+  then the podium (`render/podium.ts`), turned to whichever side of the road faces the sun. All view-only.
+- The opening: `ChaseCam.opening` runs on `sim.clock` during the countdown (landmark from `SIGHTS`, then round
+  the grid) and hands over at `OPENING`, before GO. `Hud.opening` hides the instruments meanwhile. The jump dip,
+  lens pinch (`punch`) and opening are skipped for `prefers-reduced-motion`. Never pause time for a hit: online.
+- With touch controls the item slot and swagger meter *are* the thumb buttons (`TouchControls.setItem`,
+  `setSwagger`); `.hud.touch-mode` hides the HUD's own.
+- Gorilla heads and track postcards on buttons are drawn by `render/thumbs.ts` (one a frame while a menu is up)
+  into CSS variables; markup uses `faceBg`/`sightBg` from `ui/faces.ts`, with a colour until they exist.
+- Leaves on the wind (`TrackLook.litter`) are small, dull and emitted either side of the view, never the middle.
+- Menu screens put words on the right and the gorilla on the left (`Game.menuCamera` shifts the aim); phones
+  held upright stack them. Check 667x375 and 390x700 for overflow after touching the select footer.
+- Dust and smoke want low `alpha` in `fx.emit`, or they hide the player's kart.
+- `npx tsx tools/looks.ts <tag> [--t=12,30] [--tracks=0,3] [--mobile] [--menu]` shoots every
+  track at fixed race times and prints draw calls and triangles; `tools/portraits.ts` shoots the
+  roster; `tools/sheet.ts` tiles shots. `CHROMIUM=path` picks the browser.
 - AI skill: every derived trait comes from `Personality.level`; a field's levels come
   from `fieldLevels(difficulty)`. Tools/tests that need a *good* driver pass level 1
   explicitly — the default personality is a mid-field driver.

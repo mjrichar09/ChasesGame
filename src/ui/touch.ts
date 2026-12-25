@@ -5,7 +5,7 @@
  * analogue, centred wherever the thumb first lands, so there is no small
  * target to miss. The right thumb works the pedals — a big GAS button with
  * BRAKE beside it, since the tracks need braking — and reaches up for the
- * banana/item button and the two whack buttons.
+ * item button (which is also the item slot: it shows what you hold) and the two whack buttons.
  *
  * Each button tracks its own pointer, so sliding a thumb from GAS onto
  * BRAKE (or holding gas while tapping an item with another finger) works.
@@ -17,6 +17,7 @@
 import type { DriverInput } from '../sim/input.js';
 import { clamp } from '../sim/math.js';
 import type { InputSource } from './controls.js';
+import { ITEM_ICON } from './hud.js';
 
 const STEER_RANGE = 70; // px of drag for full lock
 
@@ -38,8 +39,8 @@ export class TouchControls implements InputSource {
       <div class="touch-steer"><div class="touch-pad"><div class="touch-knob"></div></div></div>
       <div class="touch-buttons">
         <button data-b="whackLeft" class="tb tb-whack tb-wl">🐍◀</button>
-        <button data-b="item" class="tb tb-item">🍌</button>
-        <button data-b="swagger" class="tb tb-swagger">★</button>
+        <button data-b="item" class="tb tb-item" data-kind="none"><span class="icon"></span><span class="hud-pips"></span></button>
+        <button data-b="swagger" class="tb tb-swagger"><b>★</b><span class="hint"></span></button>
         <button data-b="whackRight" class="tb tb-whack tb-wr">▶🐍</button>
         <button data-b="brake" class="tb tb-brake">BRAKE</button>
         <button data-b="gas" class="tb tb-gas">GAS</button>
@@ -118,8 +119,24 @@ export class TouchControls implements InputSource {
     return matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
   }
 
-  /** The attack buttons fling a coconut when you hold one, and swing the snake otherwise. */
-  setItem(kind: string): void {
+  /**
+   * What the player holds: shown on the item button itself, so there is one
+   * slot and it is under the thumb. The attack buttons fling a coconut when
+   * you hold one, and swing the snake otherwise.
+   */
+  setItem(kind: string, charges: number): void {
+    const key = `${kind}/${charges}`;
+    if (this.root.dataset.item !== key) {
+      this.root.dataset.item = key;
+      const slot = this.root.querySelector<HTMLElement>('.tb-item')!;
+      const fresh = slot.dataset.kind !== kind && kind !== 'none';
+      slot.dataset.kind = kind;
+      slot.setAttribute('aria-label', kind === 'none' ? 'No item' : `Use ${kind}`);
+      slot.querySelector('.icon')!.textContent = ITEM_ICON[kind] ?? '';
+      slot.querySelector('.hud-pips')!.innerHTML = '<i></i>'.repeat(kind === 'none' ? 0 : charges);
+      slot.classList.remove('pop');
+      if (fresh) void slot.offsetWidth, slot.classList.add('pop');
+    }
     const icon = kind === 'coconut' ? '🥥' : '🐍';
     if (this.root.dataset.attack === icon) return;
     this.root.dataset.attack = icon;
@@ -127,9 +144,17 @@ export class TouchControls implements InputSource {
     this.root.querySelector('.tb-wr')!.textContent = `▶${icon}`;
   }
 
-  /** The ★ button only shows when the swagger meter is full. */
-  setSwaggerReady(ready: boolean): void {
-    this.root.querySelector<HTMLElement>('.tb-swagger')!.classList.toggle('ready', ready);
+  /** The ★ button is the swagger meter: it fills, then glows and names the move. Null: swagger is off. */
+  setSwagger(fill: number | null, move = ''): void {
+    const key = fill === null ? 'off' : `${Math.floor(fill)}/${move}`;
+    if (this.root.dataset.swagger === key) return;
+    this.root.dataset.swagger = key;
+    const b = this.root.querySelector<HTMLElement>('.tb-swagger')!;
+    const ready = fill !== null && fill >= 100;
+    b.classList.toggle('shown', fill !== null);
+    b.classList.toggle('ready', ready);
+    b.style.setProperty('--fill', `${fill ?? 0}%`);
+    b.querySelector('.hint')!.textContent = ready ? `HOLD · ${move}` : '';
   }
 
   /** Auto gas: the kart accelerates on its own; BRAKE still brakes. */

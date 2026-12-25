@@ -19,7 +19,7 @@ import { type ParrotRig, animateParrot, buildParrot } from './parrot.js';
 import { contactShadow, outline, rimLight } from './polish.js';
 import { coconutModel } from './itemsView.js';
 import { type KartRig, buildKart } from './kartModel.js';
-import { GEO, PartBuilder, toon } from './toon.js';
+import { GEO, PartBuilder, lit, toon } from './toon.js';
 
 export interface KartSnapshot {
   pos: THREE.Vector3;
@@ -60,6 +60,24 @@ export class KartView {
     fire: THREE.Mesh;
     rock: THREE.Mesh;
   } | null = null;
+  /** Which side a rival is alongside: 1 left, −1 right, 0 nobody (set by the session). */
+  rival: -1 | 0 | 1 = 0;
+  /** On the grid, engine running: the kart shakes and strains (set by the session). */
+  revving = false;
+  /** Body squash spring: −0.2 is a fifth flatter (and wider). */
+  private squash = 0;
+  private squashV = 0;
+  private puff = 1;
+  /** How much of each reaction is showing, 0..1, and what drives them. */
+  private readonly mood = { air: 0, brace: 0, tuck: 0, look: 0, fist: 0 };
+  private airTime = 0;
+  /** Height off the road, m (large over a gap). */
+  clearance = 0;
+  private glance = 0;
+  private glanceSide = 0;
+  private fistLeft = 0;
+  private fistSide: -1 | 1 = 1;
+  private moodT = 0;
   /** Seconds the gorilla has been doing its show-off. */
   private lastShowOff = 0;
   /** Seconds since the lava took this kart (−1 while racing). */
@@ -91,6 +109,17 @@ export class KartView {
     this.shadow = contactShadow();
   }
 
+  /** Ink lines are finer than a pixel far away: leave them out there. */
+  setDetail(camera: THREE.Vector3): void {
+    const near = this.pos.distanceToSquared(camera) < 32 * 32;
+    if (!this.ink || near === this.near) return;
+    this.near = near;
+    this.rig.root.traverse((o) => {
+      if (o.userData.ink) o.visible = near;
+    });
+  }
+  private near = true;
+
   /**
    * Lay the contact shadow on the ground at `ground` (a point on the surface
    * under the kart, with that surface's normal). It shrinks and fades as the
@@ -98,6 +127,7 @@ export class KartView {
    */
   placeShadow(ground: THREE.Vector3, normal: THREE.Vector3): void {
     const height = Math.max(0, this.pos.y - ground.y - 0.9);
+    this.clearance = height;
     const f = Math.max(0, 1 - height / 8);
     this.shadow.visible = f > 0.02 && this.rig.root.visible;
     this.shadow.position.copy(ground).addScaledVector(normal, 0.06);
@@ -121,6 +151,91 @@ export class KartView {
 
   get celebrating(): boolean {
     return this.celebLeft > 0;
+  }
+
+  /** Landed hard or been hit (0..1): the kart squashes and springs back. */
+  squashBy(amount: number): void {
+    this.squashV -= amount * 5.5;
+  }
+
+  /** The kart as a lump of rubber: the squash spring, and shaking on the grid. */
+  private jelly(dt: number): void {
+    this.squashV += (-230 * this.squash - 15 * this.squashV) * dt;
+    this.squash = THREE.MathUtils.clamp(this.squash + this.squashV * dt, -0.32, 0.18);
+    const body = this.rig.body;
+    body.scale.set(1 - this.squash * 0.5, 1 + this.squash, 1 - this.squash * 0.5).multiplyScalar(this.puff);
+    // Each driver blips the throttle in their own time.
+    const own = this.gorilla.size * 40;
+    const rev = this.revving ? 0.35 + 0.65 * Math.max(0, Math.sin(this.moodT * 7 + own)) : 0;
+    body.position.y += Math.sin(this.moodT * 75 + own) * 0.014 * rev;
+    body.rotation.z = Math.sin(this.moodT * 61 + own) * 0.016 * rev;
+    body.rotation.x = -0.03 * rev;
+  }
+
+  /** Just been overtaken on this side (1 left, −1 right): shake a fist at them. */
+  shakeFist(side: -1 | 1): void {
+    if (this.fistLeft > 0) return;
+    this.fistLeft = 1.3;
+    this.fistSide = side;
+  }
+
+  /**
+   * What the gorilla makes of the race: arms up and off the seat in the air,
+   * a crouch before the landing, a tuck under boost, a glance at whoever is
+   * alongside, a fist for whoever just got past. Blended over the driving
+   * pose; swings, throws, spins and celebrations then draw over it.
+   */
+  private react(kart: Kart, dt: number): void {
+    const g = this.rig.gorilla;
+    const m = this.mood;
+    this.moodT += dt;
+    this.airTime = kart.grounded === 0 && !kart.flying ? this.airTime + dt : 0;
+    // About to touch down: the height left is less than a quarter-second's fall.
+    const fall = -this.curr.vel.y;
+    const landing = this.airTime > 0.1 && fall > 2 && this.clearance < fall * 0.24;
+    const up = this.airTime > 0.14 && !landing && !kart.spinning;
+    // A look across, held a moment, then eyes front for a while.
+    this.glance -= dt;
+    if (this.rival !== 0 && this.glance < -1.6) {
+      this.glance = 0.9;
+      this.glanceSide = this.rival;
+    }
+    this.fistLeft = Math.max(0, this.fistLeft - dt);
+    const damp = THREE.MathUtils.damp;
+    m.air = damp(m.air, up ? 1 : 0, up ? 9 : 16, dt);
+    m.brace = damp(m.brace, landing ? 1 : 0, landing ? 22 : 7, dt);
+    m.tuck = damp(m.tuck, kart.boosting && !up ? 1 : 0, 7, dt);
+    m.look = damp(m.look, this.glance > 0 ? this.glanceSide : 0, 9, dt);
+    m.fist = damp(m.fist, this.fistLeft > 0 ? 1 : 0, 12, dt);
+
+    const blend = (i: number, w: number, x: number, z: number, ex: number, ez = 0) => {
+      const a = g.arms[i]!.rotation;
+      const e = g.elbows[i]!.rotation;
+      a.set(a.x + (x - a.x) * w, a.y * (1 - w), a.z + (z - a.z) * w);
+      e.set(e.x + (ex - e.x) * w, e.y * (1 - w), e.z + (ez - e.z) * w);
+    };
+    if (m.air > 0.01) {
+      const t = this.moodT * 13;
+      for (let i = 0; i < 2; i++) {
+        const side = i === 0 ? 1 : -1;
+        blend(i, m.air, -0.25 + Math.sin(t + i * 2) * 0.12, side * (2.55 + Math.sin(t * 0.8 + i) * 0.16), 0, side * 0.35);
+      }
+    }
+    g.torso.rotation.x = m.tuck * 0.34 + m.brace * 0.42 - m.air * 0.16;
+    g.head.rotation.x = -m.tuck * 0.26 - m.brace * 0.1 - m.air * 0.12;
+    g.torso.position.y -= m.brace * 0.05;
+    g.head.rotation.y += m.look * 1.0;
+    if (m.fist > 0.01) {
+      const i = this.fistSide === 1 ? 0 : 1;
+      const pump = Math.sin(this.moodT * 22);
+      blend(i, m.fist, -1.9 + pump * 0.22, this.fistSide * 0.55, -1.0 - pump * 0.4);
+      g.head.rotation.y += (this.fistSide * 0.7 - g.head.rotation.y) * m.fist;
+    }
+  }
+
+  /** How far the gorilla is out of its seat, m. */
+  private get lift(): number {
+    return this.mood.air * 0.26;
   }
 
   /** Swagger: the full-meter star, the wind-up bounce, and each move's look while it lasts. */
@@ -155,7 +270,7 @@ export class KartView {
     if (s.star.visible) s.star.material.rotation = Math.sin(t * 3) * 0.3;
     // Wind-up: the kart puffs up for a beat.
     const puff = kart.moveWindup > 0 ? 1 + Math.sin((0.35 - kart.moveWindup) * 18) * 0.08 : 1;
-    this.rig.body.scale.setScalar(puff);
+    this.puff = puff;
     s.cool.visible = kart.coolTime > 0;
     if (s.cool.visible) s.cool.scale.setScalar(1 + Math.sin(t * 8) * 0.05);
     s.fire.visible = kart.noBrakesTime > 0;
@@ -230,14 +345,14 @@ export class KartView {
   private applyCelebration(dt: number): void {
     const g = this.rig.gorilla;
     if (this.celebLeft <= 0) {
-      g.root.position.y = this.seatY;
+      g.root.position.y = this.seatY + this.lift;
       return;
     }
     this.celebT += dt;
     this.celebLeft -= dt;
     // Ease in over 0.2 s, out over the last 0.3 s.
     const w = Math.min(1, this.celebT / 0.2, this.celebLeft / 0.3);
-    celebrate(g, this.gorilla.celebration, this.celebT, w, this.celebSeated, this.seatY);
+    celebrate(g, this.gorilla.celebration, this.celebT, w, this.celebSeated, this.seatY + this.lift);
   }
 
   /**
@@ -347,6 +462,7 @@ export class KartView {
       g.elbows[i]!.rotation.copy(rest.elbow);
       g.arms[i]!.rotation.x += (i === 0 ? 1 : -1) * kart.steerAngle * 0.5;
     }
+    this.react(kart, dt);
 
     // Snake: held in the right fist, swung out to either side.
     this.snake.visible = kart.item === 'snake' || kart.swingSide !== 0;
@@ -392,6 +508,7 @@ export class KartView {
     }
     this.animateParrot(kart, dt);
     this.animateSwagger(kart, dt);
+    this.jelly(dt);
 
     // A spin-out or a wobble interrupts any celebrating.
     if (kart.spinning || kart.wobbleTime > 0) this.celebLeft = 0;
@@ -442,7 +559,7 @@ function boulder(): THREE.Mesh {
     for (let k = 0; k < 3; k++) c.toArray(colors, (f + k) * 3);
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  const mesh = new THREE.Mesh(geo, new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: toon(0).gradientMap }));
+  const mesh = new THREE.Mesh(geo, lit({ vertexColors: true, kind: 'stone' }));
   mesh.castShadow = true;
   return mesh;
 }
@@ -451,13 +568,13 @@ function boulder(): THREE.Mesh {
 export function buildSnake(): THREE.Group {
   const g = new THREE.Group();
   const b = new PartBuilder();
-  const green = toon(0x4fae3a);
+  const green = toon(0x4fae3a, { kind: 'paint' });
   const belly = toon(0xd9e36a);
   const n = 9;
   for (let i = 0; i < n; i++) {
     const t = i / (n - 1);
     const r = 0.05 + t * 0.035;
-    b.add(g, GEO.sphere, i % 2 ? green : toon(0x3b8a2c), {
+    b.add(g, GEO.sphere, i % 2 ? green : toon(0x3b8a2c, { kind: 'paint' }), {
       pos: [Math.sin(t * 5) * 0.06, -0.08 - t * 0.85, Math.cos(t * 4) * 0.04],
       scale: [r, r * 1.5, r],
     });

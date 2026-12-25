@@ -24,9 +24,9 @@ export interface ParrotRig {
 }
 
 function addBody(b: PartBuilder, body: THREE.Object3D, head: THREE.Object3D, tail: THREE.Object3D): void {
-  const red = toon(RED);
+  const red = toon(RED, { kind: 'paint' });
   b.add(body, GEO.sphere, red, { pos: [0, 0, 0], scale: [0.55, 0.5, 0.95] });
-  b.add(body, GEO.sphere, toon(0xe8484a), { pos: [0, -0.18, 0.15], scale: [0.45, 0.35, 0.7] }); // chest
+  b.add(body, GEO.sphere, toon(0xe8484a, { kind: 'paint' }), { pos: [0, -0.18, 0.15], scale: [0.45, 0.35, 0.7] }); // chest
   // Head: red, a white face patch, a big hooked beak, a beady eye each side.
   b.add(head, GEO.sphere, red, { pos: [0, 0, 0], scale: 0.42 });
   for (const s of [1, -1]) {

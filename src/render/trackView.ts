@@ -2,10 +2,10 @@
  * The circuit and the jungle around it.
  *
  * Built entirely from the sim's `Track` — the same samples the physics uses —
- * so the road you see is the road you drive on. The scenery is instanced:
- * a few prototype props (palms, broadleaf trees, ferns, bushes, rocks,
- * flowers) placed a few hundred times each, seeded so the jungle is the same
- * every visit.
+ * so the road you see is the road you drive on. The scenery is instanced in
+ * chunks (`scatter.ts`): a few prototype props (`flora.ts`) placed a few
+ * hundred times each, seeded so the jungle is the same every visit. Surface
+ * shading lives in `ground.ts`; colours come from the track's `TrackLook`.
  */
 
 import * as THREE from 'three';
@@ -15,11 +15,16 @@ import type { EventState } from '../sim/events.js';
 import { TREE } from '../sim/events.js';
 import { buildTerrain, terrainHeight } from '../sim/terrain.js';
 import { type Placement, type Props, type SceneryKind, buildProps } from '../sim/props.js';
+import { TREE_REACH } from '../sim/race.js';
 import { type VolcanoView, buildVolcanoView, ocean, terrainMesh } from './volcanoView.js';
-import { type Sky, roadsideTufts, skyDressing } from './polish.js';
+import { roadsideTufts } from './polish.js';
 import { BRANCH_N, type Track, WALL_HEIGHT, WALL_SOLID_HEIGHT, WALL_STACK_HEIGHT, WALL_THICK, type Water, branchProfile } from '../sim/track.js';
-import { broadleaf, palm } from './flora.js';
-import { GEO, PartBuilder, toon } from './toon.js';
+import { type Detail, type Greens, LEAF, broadleaf, bush, fern, flower, giantTrunk, leafClump, palm, rock } from './flora.js';
+import { ROAD_TILE, earthMaterial, lavaMaterial, plankMaterial, roadMaterial, turfMaterial, waterMaterial } from './ground.js';
+import { type Landmark, buildLandmark } from './landmarks.js';
+import { quality } from './quality.js';
+import { type PropGeo, Scatter, simple } from './scatter.js';
+import { GEO, PartBuilder, SHARED, keepUv, baked, lit, toon } from './toon.js';
 
 export interface TrackView {
   group: THREE.Group;
@@ -30,8 +35,8 @@ export interface TrackView {
   update(time: number, lavaFront: number, events?: readonly EventState[], waters?: readonly Water[]): void;
   /** The crater, on volcano tracks (for eruption effects). */
   crater?: THREE.Vector3;
-  /** Clouds and sun, to keep centred on the camera. */
-  sky?: Sky;
+  /** Cull and pick levels of detail for where the camera is. */
+  follow(camera: THREE.Vector3): void;
 }
 
 function canvasTexture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
@@ -46,153 +51,71 @@ function canvasTexture(w: number, h: number, draw: (c: CanvasRenderingContext2D)
   return tex;
 }
 
-/** Packed-dirt road with tyre ruts and grassy edges. */
-function roadTexture(): THREE.CanvasTexture {
-  return canvasTexture(256, 256, (c) => {
-    c.fillStyle = '#b98a55';
-    c.fillRect(0, 0, 256, 256);
-    const rng = new Rng(5);
-    for (let i = 0; i < 1400; i++) {
-      const shade = rng.range(-30, 30);
-      c.fillStyle = `rgb(${185 + shade},${138 + shade},${85 + shade})`;
-      c.fillRect(rng.range(0, 256), rng.range(0, 256), rng.range(2, 7), rng.range(2, 7));
-    }
-    // Ruts.
-    c.fillStyle = 'rgba(110,75,40,0.35)';
-    for (const x of [62, 88, 168, 194]) c.fillRect(x, 0, 10, 256);
-    // Grass verges at the edges.
-    for (const [x0, dir] of [[0, 1], [256, -1]] as const) {
-      for (let i = 0; i < 300; i++) {
-        const d = Math.abs(rng.range(0, 1) ** 2 * 26);
-        c.fillStyle = rng.next() < 0.5 ? '#5f9d3a' : '#4b8a2e';
-        c.fillRect(x0 + dir * d - 2, rng.range(0, 256), 4, rng.range(3, 9));
-      }
-    }
-  });
-}
-
-/** The top of a branch: bark ridges running along it, moss at the edges. */
-function barkTexture(): THREE.CanvasTexture {
-  return canvasTexture(256, 256, (c) => {
-    c.fillStyle = '#8a6440';
-    c.fillRect(0, 0, 256, 256);
-    const rng = new Rng(13);
-    for (let i = 0; i < 70; i++) {
-      const x = rng.range(20, 236);
-      const w = rng.range(3, 9);
-      c.fillStyle = rng.next() < 0.5 ? '#6e4c2e' : '#9c7550';
-      c.fillRect(x, 0, w, 256);
-    }
-    for (let i = 0; i < 40; i++) {
-      c.fillStyle = 'rgba(60,38,20,0.6)';
-      c.fillRect(rng.range(20, 236), rng.range(0, 256), rng.range(6, 18), 3);
-    }
-    for (const [x0, dir] of [[0, 1], [256, -1]] as const) {
-      for (let i = 0; i < 260; i++) {
-        const d = rng.next() ** 2 * 30;
-        c.fillStyle = rng.next() < 0.5 ? '#5e8f3a' : '#4b7a2e';
-        c.fillRect(x0 + dir * d - 2, rng.range(0, 256), 5, rng.range(4, 10));
-      }
-    }
-  });
-}
-
-function groundTexture(base: string): THREE.CanvasTexture {
-  return canvasTexture(256, 256, (c) => {
-    c.fillStyle = base;
-    c.fillRect(0, 0, 256, 256);
-    const rng = new Rng(9);
-    for (let i = 0; i < 2600; i++) {
-      const g = rng.range(-22, 22);
-      c.fillStyle = `rgb(${60 + g},${125 + g},${45 + g * 0.6})`;
-      c.beginPath();
-      c.arc(rng.range(0, 256), rng.range(0, 256), rng.range(1, 4), 0, Math.PI * 2);
-      c.fill();
-    }
-  });
-}
-
-function plankTexture(): THREE.CanvasTexture {
-  return canvasTexture(128, 128, (c) => {
-    c.fillStyle = '#a0703f';
-    c.fillRect(0, 0, 128, 128);
-    for (let y = 0; y < 128; y += 16) {
-      c.fillStyle = y % 32 ? '#8f6234' : '#a97a47';
-      c.fillRect(0, y, 128, 14);
-      c.fillStyle = '#5c3b1c';
-      c.fillRect(0, y + 14, 128, 2);
-    }
-    // Hazard chevrons at the lip end.
-    c.fillStyle = '#f2c14e';
-    for (let x = -32; x < 128; x += 32) {
-      c.beginPath();
-      c.moveTo(x, 128);
-      c.lineTo(x + 16, 112);
-      c.lineTo(x + 32, 128);
-      c.fill();
-    }
-  });
-}
+/** Close-up detail for this device. */
+const nearDetail = (): Detail => (quality().rich ? 2 : 1);
+const greensOf = (look: TrackLook): Greens => ({ dark: look.leafDark, light: look.leafLight });
 
 export function buildTrackView(track: Track, look: TrackLook): TrackView {
   const group = new THREE.Group();
-  if (!look.branches) group.add(roadMesh(track, look.road));
-  else group.add(startLine(track));
-  if (!track.def.elevated) group.add(skirtMesh(track));
+  const scatter = new Scatter();
+  group.add(scatter.group);
+  if (!track.def.elevated) group.add(skirtMesh(track, look));
   // Shaped ground (a volcano) replaces the flat jungle floor.
   const terrain = buildTerrain(track);
   let volcano: VolcanoView | null = null;
   if (terrain && track.def.lava) {
-    volcano = buildVolcanoView(track, terrain);
+    volcano = buildVolcanoView(track, terrain, look, scatter);
     group.add(volcano.group);
   } else if (terrain) {
     // A coast: sandy shores, jungle hills, the sea.
-    group.add(terrainMesh(terrain, coastColour), ocean(terrain));
+    group.add(terrainMesh(track, terrain, coastColour, 0x8d7a62, 'shore'), ocean(terrain, look));
   } else group.add(ground(look.ground));
   const heightAt = (x: number, z: number) => {
     if (!terrain) return -0.5;
     const h = terrainHeight(terrain, x, z);
     return Number.isNaN(h) ? -0.5 : h;
   };
+  if (!look.branches) group.add(roadMesh(track, look, heightAt));
+  else group.add(startLine(track));
+  const landmark = buildLandmark(track.def.id, look, heightAt);
+  if (landmark) group.add(landmark.group);
   // Tree placements are shared with the sim, which makes them solid.
-  const props = buildProps(track, look, heightAt);
-  const barriers = look.barrier === 'vines' ? vineRails(track) : walls(track);
+  const props = thinned(buildProps(track, look, heightAt), track, landmark);
+  const barriers = look.barrier === 'vines' ? vineRails(track, look) : walls(track, look, scatter);
   group.add(barriers);
+  group.add(arrowBoards(track, scatter));
   for (const k of kickerMeshes(track)) group.add(k);
-  if (look.branches) group.add(branchesAndTrees(track, props));
-  if (track.terraces.length) group.add(treetops(track, heightAt));
+  if (look.branches) group.add(branchesAndTrees(track, props, look, scatter));
+  if (track.terraces.length) group.add(treetops(track, heightAt, look, scatter));
   // Mid-race events: each builds its own pieces and animates from the sim's state.
   const eventViews = (track.def.events ?? []).map((def, i) => {
-    if (def.kind === 'treefall') return fallingTree(track, def);
-    if (def.kind === 'snap') return snappingBranch(track, i, barriers);
+    if (def.kind === 'treefall') return fallingTree(track, def, look);
+    if (def.kind === 'snap') return snappingBranch(track, i, barriers, look);
     return null;
   });
   for (const v of eventViews) if (v) group.add(v.group);
-  const water = look.riverUnderGaps ? river(track) : [];
+  if (look.riverUnderGaps) for (const w of river(track, look)) group.add(w);
   if (look.gapLava) for (const f of fissures(track)) group.add(f);
-  const creek = look.stream ? stream(look.stream) : null;
-  if (creek) water.push(creek.mesh);
-  const fordViews = fords(track);
-  for (const f of fordViews) water.push(f.mesh);
-  for (const w of water) group.add(w);
+  const creek = look.stream ? stream(look.stream, look, scatter) : null;
+  if (creek) group.add(creek.mesh);
+  const fordViews = fords(track, look);
+  for (const f of fordViews) group.add(f.mesh);
   group.add(startArch(track, track.startS, track.def.name.toUpperCase()));
-  if (!track.closed) group.add(startArch(track, track.finishS, 'SAFE ZONE', heightAt));
-  if (look.vineArches) group.add(vineArches(track));
-  if (look.canopy) group.add(canopy(track, props.canopyTrunks));
-  if (look.scenery > 0) group.add(scenery(props));
-  if (look.tufts) group.add(roadsideTufts(track));
-  const sky = look.clouds !== undefined ? skyDressing(look.clouds, look.sunGlow ?? 0xffffff, new THREE.Vector3(60, 90, 30)) : undefined;
-  if (sky) group.add(sky.group);
+  if (!track.closed) group.add(startArch(track, track.finishS, 'SAFE ZONE'));
+  if (look.vineArches) group.add(vineArches(track, look));
+  if (look.canopy) group.add(canopy(track, props.canopyTrunks, look, scatter, landmark));
+  if (look.scenery > 0) scenery(props, look, scatter);
+  if (look.tufts) roadsideTufts(track, look, scatter, heightAt);
 
   return {
     group,
     crater: volcano?.crater,
-    sky,
+    follow(camera: THREE.Vector3) {
+      scatter.update(camera);
+    },
     update(time: number, lavaFront: number, events?: readonly EventState[], waters?: readonly Water[]) {
-      for (const w of water) {
-        const mat = w.material as THREE.MeshToonMaterial;
-        if (mat.map) mat.map.offset.set(time * 0.05, time * 0.2);
-      }
+      SHARED.uTime.value = time;
+      SHARED.uLava.value = Math.max(-1e6, lavaFront);
       volcano?.update(lavaFront, time);
       eventViews.forEach((v, i) => v?.update(events?.[i] ?? null, time));
       // Floods: fords follow the sim's widths; the creek swells and rises with them.
@@ -210,12 +133,54 @@ export function buildTrackView(track: Track, look: TrackLook): TrackView {
   };
 }
 
+/**
+ * The props to draw: all but those a landmark stands on and, on phones, a
+ * third of the distant trees, which pays for it. Only ever ones out of
+ * reach — the sim makes trees near the road solid, so those must be seen.
+ */
+function thinned(props: Props, track: Track, landmark: Landmark | null): Props {
+  const reach = TREE_REACH + 1;
+  const few = !quality().rich;
+  const keep = (tree: boolean) => (p: Placement, i: number) => {
+    const inside = landmark?.clears(p.x, p.z) ?? false;
+    const spare = few && tree && i % 3 === 0;
+    if (!inside && !spare) return true;
+    const near = track.project({ x: p.x, y: p.y, z: p.z });
+    return Math.abs(near.lateral) - track.at(near.s).halfWidth <= reach;
+  };
+  const scenery = { ...props.scenery };
+  for (const kind of Object.keys(scenery) as SceneryKind[]) scenery[kind] = scenery[kind].filter(keep(kind === 'palm' || kind === 'tree'));
+  return { ...props, scenery };
+}
+
+/** Giant leafy crowns, rich close up and simple far away. */
+function giantCrown(look: TrackLook, variant: number, reachable = true): PropGeo {
+  const g = greensOf(look);
+  const rich = quality().rich;
+  return simple(LEAF(), leafClump(variant, rich ? 260 : reachable ? 70 : 40, rich ? 0.24 : 0.32, g, 2), leafClump(variant, rich && reachable ? 40 : 0, 0.4, g, 1));
+}
+
+/** Giant trunks at the given places: `h` tall, `r` in radius. */
+function giantTrunks(scatter: Scatter, list: { x: number; y: number; z: number; h: number; r: number }[], detail = nearDetail()): void {
+  if (!list.length) return;
+  const h = list.reduce((a, t) => a + t.h, 0) / list.length;
+  const r = list.reduce((a, t) => a + t.r, 0) / list.length;
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
+  const at = list.map((t, i) => {
+    q.setFromAxisAngle(up, i * 2.4);
+    return m.compose(new THREE.Vector3(t.x, t.y, t.z), q, new THREE.Vector3(t.r, t.h, t.r)).clone();
+  });
+  scatter.add(simple(baked('bark'), giantTrunk(h, r, detail), giantTrunk(h, r, 0)), at, { cell: 90, cast: true, receive: true, lod: 130, vary: 0.08 });
+}
+
 /** Coast colours by height: wet sand, dry sand, jungle green, darker up the hills. */
 function coastColour(y: number, c: THREE.Color): void {
-  const wet = new THREE.Color(0xc4a96e);
-  const sand = new THREE.Color(0xecd9a0);
-  const green = new THREE.Color(0x4f8a34);
-  const hill = new THREE.Color(0x3c6e2a);
+  const wet = new THREE.Color(0xd9bd84);
+  const sand = new THREE.Color(0xf0d9a2);
+  const green = new THREE.Color(0x6f9a3e);
+  const hill = new THREE.Color(0x4c7a3a);
   if (y < 0.4) c.copy(wet);
   else if (y < 2.2) c.copy(wet).lerp(sand, (y - 0.4) / 1.8);
   else if (y < 4) c.copy(sand).lerp(green, (y - 2.2) / 1.8);
@@ -228,15 +193,11 @@ function coastColour(y: number, c: THREE.Color): void {
  * down to the valley floor. More giants stand around the valley, their
  * crowns at all heights, so the platforms read as the tallest of a forest.
  */
-function treetops(track: Track, heightAt: (x: number, z: number) => number): THREE.Group {
+function treetops(track: Track, heightAt: (x: number, z: number) => number, look: TrackLook, scatter: Scatter): THREE.Group {
   const g = new THREE.Group();
   const rng = new Rng(43);
-  const crown = new THREE.IcosahedronGeometry(1, 1);
-  const leafMats = [toon(0x2f7d2a), toon(0x3f9a34), toon(0x4fae3a)];
   const leaves: THREE.Matrix4[][] = [[], [], []];
-  const trunkGeo = new THREE.CylinderGeometry(0.75, 1, 1, 12);
-  trunkGeo.translate(0, 0.5, 0);
-  const trunks: THREE.Matrix4[] = [];
+  const trunks: { x: number; y: number; z: number; h: number; r: number }[] = [];
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const leaf = (x: number, y: number, z: number, r: number, sy: number) => {
@@ -246,21 +207,10 @@ function treetops(track: Track, heightAt: (x: number, z: number) => number): THR
   };
   const trunk = (x: number, z: number, top: number, r: number) => {
     const y0 = heightAt(x, z) - 1;
-    m.compose(new THREE.Vector3(x, y0, z), new THREE.Quaternion(), new THREE.Vector3(r, Math.max(1, top - y0), r));
-    trunks.push(m.clone());
+    trunks.push({ x, y: y0, z, h: Math.max(1, top - y0), r });
   };
 
   // Plank decks: boards across the road, overlaid on each platform.
-  const deckTex = canvasTexture(128, 128, (c) => {
-    c.fillStyle = '#a0703f';
-    c.fillRect(0, 0, 128, 128);
-    for (let y = 0; y < 128; y += 16) {
-      c.fillStyle = y % 32 ? '#8f6234' : '#a97a47';
-      c.fillRect(0, y, 128, 14);
-      c.fillStyle = '#5c3b1c';
-      c.fillRect(0, y + 14, 128, 2);
-    }
-  });
   const pos: number[] = [];
   const uv: number[] = [];
   const idx: number[] = [];
@@ -274,7 +224,7 @@ function treetops(track: Track, heightAt: (x: number, z: number) => number): THR
         for (const side of [-1, 1]) {
           const p = add3(k.p, k.r, hw * side);
           pos.push(p.x, p.y + 0.04, p.z);
-          uv.push(side < 0 ? 0 : hw / 4, d / 4);
+          uv.push(side < 0 ? 0 : hw / 2, d / 4);
         }
         if (d > 0) {
           const i0 = first + (d - 1) * 2;
@@ -308,8 +258,7 @@ function treetops(track: Track, heightAt: (x: number, z: number) => number): THR
   deckGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   deckGeo.setIndex(idx);
   deckGeo.computeVertexNormals();
-  deckTex.wrapS = deckTex.wrapT = THREE.RepeatWrapping;
-  const deck = new THREE.Mesh(deckGeo, new THREE.MeshToonMaterial({ map: deckTex, gradientMap: toon(0).gradientMap }));
+  const deck = new THREE.Mesh(deckGeo, plankMaterial());
   deck.receiveShadow = true;
   g.add(deck);
 
@@ -334,16 +283,8 @@ function treetops(track: Track, heightAt: (x: number, z: number) => number): THR
     }
   }
 
-  const trunkMesh = new THREE.InstancedMesh(trunkGeo, toon(0x5b4330), trunks.length);
-  trunks.forEach((tm, i) => trunkMesh.setMatrixAt(i, tm));
-  trunkMesh.castShadow = true;
-  g.add(trunkMesh);
-  leaves.forEach((list, i) => {
-    const inst = new THREE.InstancedMesh(crown, leafMats[i]!, list.length);
-    list.forEach((lm, j) => inst.setMatrixAt(j, lm));
-    inst.castShadow = true;
-    g.add(inst);
-  });
+  giantTrunks(scatter, trunks);
+  leaves.forEach((list, i) => scatter.add(giantCrown(look, i), list, { cell: 60, cast: true, receive: true, lod: 70 }));
   return g;
 }
 
@@ -352,36 +293,47 @@ function add3(p: { x: number; y: number; z: number }, dir: { x: number; y: numbe
   return new THREE.Vector3(p.x + dir.x * k, p.y + dir.y * k, p.z + dir.z * k);
 }
 
-/** Road surface with UVs: u across the road, v along it. */
-function roadMesh(track: Track, surface: 'dirt' | 'bark'): THREE.Mesh {
+/** Strips across the road. Banking twists it: one wide quad per metre meets the sea and the ground in a row of teeth. */
+const ROAD_STRIPS = 8;
+
+/** Road surface with UVs in metres, and each point's place across it for the shader. */
+function roadMesh(track: Track, look: TrackLook, heightAt: (x: number, z: number) => number): THREE.Mesh {
   const pos: number[] = [];
+  const lane: number[] = [];
   const uv: number[] = [];
   const idx: number[] = [];
   const n = track.samples.length;
+  const cols = ROAD_STRIPS + 3;
   for (let i = 0; i <= n; i++) {
     const k = track.samples[i % n]!;
     const hw = k.halfWidth + WALL_THICK;
-    for (const side of [-1, 1]) {
+    for (let j = 0; j < cols; j++) {
+      const side = Math.min(1, Math.max(-1, (2 * (j - 1)) / ROAD_STRIPS - 1));
+      // The outermost columns hang down as an apron, where the ground is tucked under the edge.
+      const drop = j === 0 || j === cols - 1 ? 1.4 : 0;
       const p = k.p;
-      pos.push(p.x + k.r.x * hw * side, p.y + k.r.y * hw * side + 0.02, p.z + k.r.z * hw * side);
-      uv.push(side < 0 ? 0 : 1, (i * 1) / 10);
+      pos.push(p.x + k.r.x * hw * side, p.y + k.r.y * hw * side + 0.02 - drop, p.z + k.r.z * hw * side);
+      uv.push((side * hw) / ROAD_TILE, (i / n) * Math.round(n / ROAD_TILE));
+      lane.push(side * hw, hw, i, p.y + k.r.y * hw * side - heightAt(p.x + k.r.x * hw * side, p.z + k.r.z * hw * side));
     }
   }
   for (let i = 0; i < n; i++) {
     const a = track.samples[i]!;
     const b = track.samples[(i + 1) % n]!;
     if (!a.road || !b.road) continue;
-    const i0 = i * 2;
-    idx.push(i0, i0 + 1, i0 + 2, i0 + 1, i0 + 3, i0 + 2);
+    for (let j = 0; j < cols - 1; j++) {
+      const p = i * cols + j;
+      const q = p + cols;
+      idx.push(p, p + 1, q, p + 1, q + 1, q);
+    }
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('lane', new THREE.Float32BufferAttribute(lane, 4));
   geo.setIndex(idx);
   geo.computeVertexNormals();
-  const tex = surface === 'bark' ? barkTexture() : roadTexture();
-  tex.repeat.set(1, 1);
-  const mesh = new THREE.Mesh(geo, new THREE.MeshToonMaterial({ map: tex, gradientMap: toon(0).gradientMap }));
+  const mesh = new THREE.Mesh(geo, roadMaterial(look));
   mesh.receiveShadow = true;
   mesh.add(startLine(track));
   return mesh;
@@ -405,104 +357,260 @@ function startLine(track: Track): THREE.Mesh {
   lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(corners.flatMap((c) => [c.x, c.y + 0.05, c.z]), 3));
   lineGeo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 1, 1], 2));
   lineGeo.setIndex([0, 1, 2, 1, 3, 2]);
+  lineGeo.computeVertexNormals();
   const line = new THREE.Mesh(
     lineGeo,
-    new THREE.MeshBasicMaterial({
+    lit({
       side: THREE.DoubleSide,
       map: canvasTexture(64, 16, (c) => {
         for (let x = 0; x < 16; x++)
           for (let y = 0; y < 4; y++) {
-            c.fillStyle = (x + y) % 2 ? '#111' : '#f5f5f5';
+            c.fillStyle = (x + y) % 2 ? '#26211e' : '#f3ead8';
             c.fillRect(x * 4, y * 4, 4, 4);
           }
       }),
     }),
   );
+  line.receiveShadow = true;
   return line;
 }
 
 /** Earth banks down to the jungle floor, plus end caps at gaps. */
-function skirtMesh(track: Track): THREE.Mesh {
+function skirtMesh(track: Track, look: TrackLook): THREE.Mesh {
   const all = track.roadMesh();
-  // Reuse the collision mesh: it already contains skirts. Drawn underneath the
-  // textured road, so only the banks show.
+  // Reuse the collision mesh's skirts, the only triangles that reach the
+  // jungle floor; its road surface would fight with the one we draw.
+  const banks: number[] = [];
+  for (let i = 0; i < all.indices.length; i += 3) {
+    const tri = [all.indices[i]!, all.indices[i + 1]!, all.indices[i + 2]!];
+    if (tri.some((v) => all.vertices[v * 3 + 1] === -0.5)) banks.push(...tri);
+  }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(all.vertices, 3));
-  geo.setIndex(new THREE.BufferAttribute(all.indices, 1));
+  geo.setIndex(banks);
   geo.computeVertexNormals();
-  const caps: number[] = [];
+  const mat = lit({ color: new THREE.Color(look.roadBase).lerp(new THREE.Color(look.leafDark), 0.35).multiplyScalar(0.62), side: THREE.DoubleSide });
+  const mesh = new THREE.Mesh(geo, mat);
+  if (track.gaps.length) mesh.add(gapFaces(track, look));
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/** The broken ends of the road at each gap: lumpy cut earth, turf hanging over the top, dark and damp below. */
+function gapFaces(track: Track, look: TrackLook): THREE.Mesh {
+  const ROWS = 6;
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const col: number[] = [];
+  const idx: number[] = [];
+  const rng = new Rng(77);
+  const c = new THREE.Color();
+  const earth = new THREE.Color(look.roadBase).multiplyScalar(1.5);
+  const damp = new THREE.Color(look.roadBase).lerp(new THREE.Color(0x3a2a20), 0.6).multiplyScalar(0.7);
+  const green = new THREE.Color(look.verge);
   for (const g of track.gaps) {
     for (const s of [g.s0, g.s1]) {
       const k = track.at(s);
       const hw = k.halfWidth + WALL_THICK;
-      const l = { x: k.p.x - k.r.x * hw, y: k.p.y - k.r.y * hw, z: k.p.z - k.r.z * hw };
-      const r = { x: k.p.x + k.r.x * hw, y: k.p.y + k.r.y * hw, z: k.p.z + k.r.z * hw };
-      caps.push(l.x, l.y, l.z, r.x, r.y, r.z, l.x, -0.5, l.z, r.x, r.y, r.z, r.x, -0.5, r.z, l.x, -0.5, l.z);
+      const cols = Math.ceil((hw * 2) / 1.4);
+      // Hollows go in under the road, never out into the gap.
+      const into = s === g.s0 ? -1 : 1;
+      const first = pos.length / 3;
+      for (let i = 0; i <= cols; i++) {
+        const lat = -hw + (2 * hw * i) / cols;
+        const top = add3(k.p, k.r, lat);
+        for (let j = 0; j <= ROWS; j++) {
+          const t = j / ROWS;
+          const f = t * t * 0.7 + t * 0.3;
+          const dent = j === 0 ? 0 : rng.range(0.05, 0.6) * into;
+          pos.push(top.x + k.t.x * dent, top.y + (-0.5 - top.y) * f, top.z + k.t.z * dent);
+          uv.push(lat / ROAD_TILE, (top.y * (1 - f)) / ROAD_TILE);
+          c.copy(earth).lerp(damp, Math.min(1, f * 1.3)).multiplyScalar(rng.range(0.85, 1.1));
+          if (j === 0) c.copy(green);
+          col.push(c.r, c.g, c.b);
+        }
+      }
+      for (let i = 0; i < cols; i++)
+        for (let j = 0; j < ROWS; j++) {
+          const p = first + i * (ROWS + 1) + j;
+          const q = p + ROWS + 1;
+          idx.push(...(into < 0 ? [p, p + 1, q, q, p + 1, q + 1] : [p, q, p + 1, q, q + 1, p + 1]));
+        }
     }
   }
-  const capGeo = new THREE.BufferGeometry();
-  capGeo.setAttribute('position', new THREE.Float32BufferAttribute(caps, 3));
-  capGeo.computeVertexNormals();
-  const mat = new THREE.MeshToonMaterial({ color: 0x7a5232, gradientMap: toon(0).gradientMap, side: THREE.DoubleSide });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.add(new THREE.Mesh(capGeo, mat));
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, earthMaterial());
   mesh.receiveShadow = true;
   return mesh;
 }
 
 function ground(base: string): THREE.Mesh {
-  const tex = groundTexture(base);
-  tex.repeat.set(120, 120);
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(1400, 1400),
-    new THREE.MeshToonMaterial({ map: tex, gradientMap: toon(0).gradientMap }),
-  );
+  const geo = new THREE.PlaneGeometry(1400, 1400);
+  const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 233, uv.getY(i) * 233);
+  const mesh = new THREE.Mesh(geo, turfMaterial(base));
   mesh.rotation.x = -Math.PI / 2;
   mesh.position.set(100, -0.5, -40);
   mesh.receiveShadow = true;
   return mesh;
 }
 
-/** Log barriers: a stack of logs per wall segment, pinned by a tall stake. */
-function walls(track: Track): THREE.Group {
-  const g = new THREE.Group();
+/**
+ * One barrier log, 1 m along Z and 1 m in radius: ten-sided bark with a
+ * slight waist, and pale sawn ends with growth rings.
+ */
+function logGeometry(look: TrackLook, near = true): THREE.BufferGeometry {
+  const bd = new PartBuilder();
+  const node = new THREE.Object3D();
+  const side = new THREE.CylinderGeometry(0.98, 1.02, 1, near ? 10 : 7, 1, true);
+  const uv = side.getAttribute('uv') as THREE.BufferAttribute;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 2, uv.getY(i));
+  const mat = toon(look.log, { kind: 'wood' });
+  bd.add(node, keepUv(side), mat, { rot: [Math.PI / 2, 0, 0] });
+  const pale = new THREE.Color(0xe0b985).lerp(new THREE.Color(look.log), 0.12).getHex();
+  const heart = new THREE.Color(0xb98a56).lerp(new THREE.Color(look.log), 0.2).getHex();
+  for (const e of [-1, 1]) {
+    const rot: [number, number, number] = [e < 0 ? Math.PI : 0, 0, 0];
+    const rings = [[0.84, 1, look.log], [0.6, 0.84, pale], [0.5, 0.6, heart], [0.24, 0.5, pale], [0, 0.24, heart]] as const;
+    for (const [r0, r1, tone] of near ? rings : ([[0, 1, pale]] as const))
+      bd.add(node, r0 ? new THREE.RingGeometry(r0, r1, 10, 1) : new THREE.CircleGeometry(r1, near ? 10 : 7), toon(tone, { kind: 'wood' }), { pos: [0, 0, e * 0.5], rot });
+  }
+  return [...bd.geometries(node).values()][0]!;
+}
+
+/** Log barriers: a stack of logs per wall segment, pinned by a tall stake, lashed with rope. */
+function walls(track: Track, look: TrackLook, scatter: Scatter): THREE.Group {
   const LOGS = 3;
-  const logGeo = new THREE.CylinderGeometry(WALL_HEIGHT * 0.42, WALL_HEIGHT * 0.45, 1, 9);
-  logGeo.rotateX(Math.PI / 2);
-  const logs = new THREE.InstancedMesh(logGeo, toon(0x7b4f2a), track.walls.length * LOGS);
-  const stakeGeo = new THREE.CylinderGeometry(0.08, 0.1, WALL_STACK_HEIGHT + 0.6, 6);
-  const stakes = new THREE.InstancedMesh(stakeGeo, toon(0x5a3a1d), track.walls.length);
+  const R = WALL_HEIGHT * 0.435;
+  const logs: THREE.Matrix4[] = [];
+  const stakes: THREE.Matrix4[] = [];
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
+  const roll = new THREE.Quaternion();
+  const zAxis = new THREE.Vector3(0, 0, 1);
   const rng = new Rng(21);
   // The collider is taller than the logs (taller still up on terraces); sit
   // the stack at the bottom of it.
   const lift = WALL_SOLID_HEIGHT / 2 + 0.15 - (WALL_SOLID_HEIGHT - WALL_HEIGHT) / 2;
   const step = (WALL_STACK_HEIGHT - WALL_HEIGHT * 0.8) / (LOGS - 1);
   track.walls.forEach((w, i) => {
-    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), w.yaw);
+    // The colliders are level boxes; the logs drawn over them follow the slope.
+    const [a, c] = [-1, 1].map((d) => {
+      const o = track.walls[i + d];
+      return o && Math.hypot(o.center.x - w.center.x, o.center.z - w.center.z) < 10 ? o : w;
+    }) as [typeof w, typeof w];
+    const run = Math.hypot(c.center.x - a.center.x, c.center.z - a.center.z);
+    const pitch = run > 0.5 ? Math.atan2(c.center.y - c.half.y - a.center.y + a.half.y, run) : 0;
+    q.setFromEuler(new THREE.Euler(-pitch, w.yaw, 0, 'YXZ'));
     const base = w.center.y - w.half.y + lift;
     for (let j = 0; j < LOGS; j++) {
-      // Each log a little thinner than the one under it.
-      const s = (0.9 + rng.next() * 0.2) * (1 - j * 0.08);
-      m.compose(new THREE.Vector3(w.center.x, base - 0.1 + j * step, w.center.z), q, new THREE.Vector3(s, s * 0.9, w.half.z * 2));
-      logs.setMatrixAt(i * LOGS + j, m);
+      // Each log a little thinner than the one under it, every other one a
+      // touch longer, so ends overlap and corners neither gap nor kink.
+      const s = R * (0.92 + rng.next() * 0.18) * (1 - j * 0.08);
+      roll.setFromAxisAngle(zAxis, rng.range(0, 6.28));
+      m.compose(
+        new THREE.Vector3(w.center.x, base - 0.1 + j * step, w.center.z),
+        q.clone().multiply(roll),
+        new THREE.Vector3(s, s, (w.half.z * 2) / Math.cos(pitch) + ((i + j) % 2 ? 0.42 : 0.14)),
+      );
+      logs.push(m.clone());
     }
     const off = new THREE.Vector3(0, 0, w.half.z).applyQuaternion(q);
-    m.compose(new THREE.Vector3(w.center.x + off.x, base - 0.5 + (WALL_STACK_HEIGHT + 0.6) / 2, w.center.z + off.z), q, new THREE.Vector3(1, 1, 1));
-    stakes.setMatrixAt(i, m);
+    const tall = rng.range(0.92, 1.18);
+    roll.setFromEuler(new THREE.Euler(rng.range(-0.07, 0.07), rng.range(0, 6), rng.range(-0.07, 0.07)));
+    m.compose(new THREE.Vector3(w.center.x + off.x, base - 0.5 + off.y, w.center.z + off.z), roll, new THREE.Vector3(1, tall, 1));
+    stakes.push(m.clone());
   });
-  logs.castShadow = true;
-  logs.receiveShadow = true;
-  g.add(logs, stakes);
+  const bd = new PartBuilder();
+  const node = new THREE.Object3D();
+  const H = WALL_STACK_HEIGHT + 0.6;
+  const post = new THREE.Color(look.log).multiplyScalar(0.8).getHex();
+  bd.add(node, GEO.cylinder, toon(post, { kind: 'wood' }), { pos: [0, H / 2, 0], scale: [0.1, H, 0.1] });
+  bd.add(node, GEO.cone, toon(0xe0b985, { kind: 'wood' }), { pos: [0, H + 0.08, 0], scale: [0.1, 0.18, 0.1] });
+  // A few turns of rope near the top.
+  for (const y of [H - 0.42, H - 0.34, H - 0.26]) bd.add(node, GEO.cylinder, toon(0xd8c08a, { kind: 'wood' }), { pos: [0, y, 0], scale: [0.135, 0.065, 0.135] });
+  scatter.add(simple(baked('wood'), logGeometry(look), logGeometry(look, false)), logs, { cell: 45, lod: 25, cast: true, receive: true, vary: 0.12, tint: (i) => [0.92, 1, 1.22][i % LOGS]! });
+  scatter.add({ near: bd.geometries(node) }, stakes, { cell: 70, cast: true, reach: 170 });
+  return new THREE.Group();
+}
+
+/**
+ * Arrow boards above the barriers round the outside of every big corner,
+ * facing the karts coming in: the bend reads long before its road does.
+ */
+function arrowBoards(track: Track, scatter: Scatter): THREE.Group {
+  const g = new THREE.Group();
+  const places: { left: THREE.Matrix4[]; right: THREE.Matrix4[] } = { left: [], right: [] };
+  const n = track.samples.length;
+  let from = -1;
+  let turn = 0;
+  const end = (to: number) => {
+    if (from >= 0 && Math.abs(turn) > 1.05) {
+      const left = turn > 0;
+      // Turning left, the outside is the right-hand side.
+      const side = left ? 1 : -1;
+      for (let s = from - 4; s < to - 6; s += 11) {
+        const k = track.at(s);
+        if (!k.road || track.inGap(s + 3) || track.inGap(s - 3)) continue;
+        const at = track.pointAt(s, side * (k.halfWidth + WALL_THICK * 0.5));
+        const p = new THREE.Vector3(at.x, at.y - track.surfaceDrop(side * k.halfWidth, k.halfWidth) + WALL_STACK_HEIGHT + 0.85, at.z);
+        // Face back down the road and in toward its middle.
+        const look = new THREE.Vector3(-k.t.x - side * k.r.x * 0.75, 0, -k.t.z - side * k.r.z * 0.75).normalize();
+        const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), look);
+        (left ? places.left : places.right).push(new THREE.Matrix4().compose(p, q, new THREE.Vector3(1, 1, 1)));
+      }
+    }
+    from = -1;
+    turn = 0;
+  };
+  for (let i = 0; i < n; i++) {
+    const c = track.samples[i]!.curvature;
+    if (Math.abs(c) > 0.012 && (from < 0 || Math.sign(c) === Math.sign(turn))) {
+      if (from < 0) from = i;
+      turn += c;
+    } else end(i);
+  }
+  end(n);
+  for (const [dir, list] of [[-1, places.left], [1, places.right]] as const) {
+    if (!list.length) continue;
+    const bd = new PartBuilder();
+    const node = new THREE.Object3D();
+    bd.add(node, GEO.box, toon(0xfff3d0, { kind: 'paint' }), { scale: [2.5, 1.15, 0.12] });
+    for (const x of [-0.9, 0.9]) bd.add(node, GEO.cylinder, toon(0x6b4a30, { kind: 'wood' }), { pos: [x, -0.75, -0.12], scale: [0.08, 1.4, 0.08] });
+    // Two chevrons, pointing the way the road goes (seen from the front, +X is the viewer's right).
+    for (const x of [-0.5, 0.5])
+      for (const s of [-1, 1])
+        bd.add(node, GEO.box, toon(0xe2432a, { kind: 'paint' }), { pos: [x, s * 0.21, 0.05], rot: [0, 0, dir * s * -0.86], scale: [0.66, 0.23, 0.08] });
+    scatter.add({ near: bd.geometries(node) }, list, { cell: 90, cast: true, vary: 0 });
+  }
   return g;
 }
 
 /** Plank ramps matching the kicker colliders. */
 function kickerMeshes(track: Track): THREE.Mesh[] {
-  const tex = plankTexture();
-  const mat = new THREE.MeshToonMaterial({ map: tex, gradientMap: toon(0).gradientMap, side: THREE.DoubleSide });
-  const side = toon(0x6b4524);
+  const mat = plankMaterial();
+  const side = lit({ color: 0x7a5232, side: THREE.DoubleSide });
+  const lipMat = lit({
+    side: THREE.DoubleSide,
+    emissive: 0x3a2a00,
+    kind: 'paint',
+    // Hazard chevrons; yellow belongs to ramps and pickups.
+    map: canvasTexture(128, 64, (c) => {
+      c.fillStyle = '#ffc928';
+      c.fillRect(0, 0, 128, 64);
+      c.fillStyle = '#33241a';
+      for (const x of [-64, 0, 64]) {
+        c.beginPath();
+        c.moveTo(x, 64), c.lineTo(x + 32, 0), c.lineTo(x + 64, 0), c.lineTo(x + 32, 64);
+        c.fill();
+      }
+    }),
+  });
   return track.kickers.map((k) => {
     const pos: number[] = [];
     const uv: number[] = [];
@@ -519,7 +627,7 @@ function kickerMeshes(track: Track): THREE.Mesh[] {
         const base = track.pointAt(s, lat);
         base.y -= track.surfaceDrop(lat, smp.halfWidth);
         pos.push(base.x + smp.n.x * h, base.y + smp.n.y * h + 0.03, base.z + smp.n.z * h);
-        uv.push(sd < 0 ? 0 : (half * 2) / 4, i / steps);
+        uv.push(sd < 0 ? 0 : (half * 2) / 4, (i * span) / steps / 4);
       }
     }
     for (let i = 0; i < steps; i++) {
@@ -556,40 +664,45 @@ function kickerMeshes(track: Track): THREE.Mesh[] {
     sg.setAttribute('position', new THREE.Float32BufferAttribute(sides, 3));
     sg.computeVertexNormals();
     const sm = new THREE.Mesh(sg, side);
-    (sm.material as THREE.Material).side = THREE.DoubleSide;
     top.add(sm);
+    // The painted lip: the last metre of the ramp, just proud of the boards.
+    const strip: number[] = [];
+    const wide = track.kickerHalf(k, k.s1) * 2;
+    for (const f of [Math.max(0, 1 - 1.1 / span), 1]) {
+      const s = k.s0 + span * f;
+      const smp = track.at(s);
+      for (const sd of [-1, 1]) {
+        const p = lo(s, k.lateral + sd * track.kickerHalf(k, s));
+        const up = k.height * f + 0.05;
+        strip.push(p.x + smp.n.x * up, p.y + smp.n.y * up, p.z + smp.n.z * up);
+      }
+    }
+    const lg = new THREE.BufferGeometry();
+    lg.setAttribute('position', new THREE.Float32BufferAttribute(strip, 3));
+    lg.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, Math.round(wide / 2), 0, 0, 1, Math.round(wide / 2), 1], 2));
+    lg.setIndex([0, 1, 2, 1, 3, 2]);
+    lg.computeVertexNormals();
+    const edge = new THREE.Mesh(lg, lipMat);
+    edge.receiveShadow = true;
+    top.add(edge);
     return top;
   });
 }
 
 /** A river running across the track under each gap. */
-function river(track: Track): THREE.Mesh[] {
-  const tex = canvasTexture(128, 128, (c) => {
-    c.fillStyle = '#2f9fc4';
-    c.fillRect(0, 0, 128, 128);
-    const rng = new Rng(3);
-    c.strokeStyle = 'rgba(255,255,255,0.55)';
-    c.lineWidth = 3;
-    for (let i = 0; i < 14; i++) {
-      const x = rng.range(0, 128);
-      const y = rng.range(0, 128);
-      c.beginPath();
-      c.moveTo(x, y);
-      c.quadraticCurveTo(x + 8, y - 4, x + 18, y);
-      c.stroke();
-    }
-  });
-  tex.repeat.set(4, 30);
+function river(track: Track, look: TrackLook): THREE.Mesh[] {
+  const mat = waterMaterial({ shallow: look.waterShallow, deep: look.waterDeep, opacity: 1, flow: [1.4, 1] });
   return track.gaps.map((g) => {
     const mid = track.at((g.s0 + g.s1) / 2);
     const len = track.wrap(g.s1 - g.s0) + 6;
-    const mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(len, 300),
-      new THREE.MeshToonMaterial({ map: tex, gradientMap: toon(0).gradientMap, emissive: 0x0b3040 }),
-    );
+    const geo = new THREE.PlaneGeometry(len, 300);
+    const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
+    geo.setAttribute('across', new THREE.Float32BufferAttribute(Array.from({ length: uv.count }, (_, i) => uv.getX(i) * 2 - 1), 1));
+    const mesh = new THREE.Mesh(geo, mat);
     mesh.rotation.x = -Math.PI / 2;
     mesh.rotation.z = Math.atan2(mid.t.x, mid.t.z) + Math.PI / 2;
     mesh.position.set(mid.p.x, -0.42, mid.p.z);
+    mesh.receiveShadow = true;
     return mesh;
   });
 }
@@ -599,27 +712,28 @@ function startArch(
   track: Track,
   s: number,
   text: string,
-  heightAt: (x: number, z: number) => number = () => -0.5,
 ): THREE.Group {
   const g = new THREE.Group();
   const k = track.at(s);
-  void heightAt;
   const b = new PartBuilder();
-  const bamboo = toon(0xb7c65a);
+  const bamboo = toon(0xc2c866, { kind: 'paint' });
   const hw = k.halfWidth + 1.5;
   for (const sd of [-1, 1]) {
     b.add(g, GEO.cylinder, bamboo, { pos: [sd * hw, 4, 0], scale: [0.3, 8, 0.3] });
     for (let y = 1; y < 8; y += 1.6) b.add(g, GEO.cylinder, toon(0x8c9a3c), { pos: [sd * hw, y, 0], scale: [0.34, 0.12, 0.34] });
-    b.add(g, GEO.sphere, toon(0x3f8a2c), { pos: [sd * hw, 8.4, 0], scale: [1.4, 0.8, 1.4] });
+    b.add(g, leafClump(sd + 1, quality().rich ? 90 : 24, 0.5, { dark: 0x2f6e34, light: 0x8cc64a }), LEAF(), { pos: [sd * hw, 8.4, 0], scale: [1.5, 1.0, 1.5] });
+    // A thicker pole behind, lashed on, so the arch looks built to last.
+    b.add(g, GEO.cylinder, bamboo, { pos: [sd * (hw + 0.45), 3.9, -0.35], rot: [0.05, 0, sd * -0.05], scale: [0.2, 7.8, 0.2] });
+    for (const y of [2.4, 5.2, 7]) b.add(g, GEO.cylinder, toon(0xd8c08a, { kind: 'wood' }), { pos: [sd * (hw + 0.2), y, -0.16], scale: [0.52, 0.22, 0.42] });
   }
   b.add(g, GEO.cylinder, bamboo, { pos: [0, 7.4, 0], rot: [0, 0, Math.PI / 2], scale: [0.25, hw * 2, 0.25] });
   b.build();
   const banner = new THREE.Mesh(
-    new THREE.PlaneGeometry(hw * 1.6, 1.6),
-    new THREE.MeshBasicMaterial({
-      side: THREE.DoubleSide,
+    sagging(hw * 1.6, 1.6),
+    lit({
+      emissive: track.def.lava ? 0x4a3410 : 0,
       map: canvasTexture(512, 96, (c) => {
-        c.fillStyle = '#f2c14e';
+        c.fillStyle = '#ffd257';
         c.fillRect(0, 0, 512, 96);
         c.fillStyle = '#3a2412';
         c.font = 'bold 54px "Lilita One", "Arial Black", sans-serif';
@@ -634,20 +748,36 @@ function startArch(
       }),
     }),
   );
+  banner.castShadow = true;
   banner.position.set(0, 6.5, 0);
   g.add(banner);
+  // Its own back, so the lettering never reads backwards.
+  const back = banner.clone();
+  back.position.z = -0.03;
+  back.rotation.y = Math.PI;
+  back.castShadow = false;
+  g.add(back);
   g.position.set(k.p.x, k.p.y, k.p.z);
   g.rotation.y = Math.atan2(k.t.x, k.t.z) + Math.PI;
   return g;
 }
 
-/** Vine-draped arches over the road every so often. */
-function vineArches(track: Track): THREE.Group {
+/** A strip of cloth hung by its ends. */
+function sagging(w: number, h: number): THREE.BufferGeometry {
+  const g = new THREE.PlaneGeometry(w, h, 16, 1);
+  const p = g.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) - 0.28 * (1 - (p.getX(i) / (w / 2)) ** 2));
+  return g;
+}
+
+/** Living arches over the road every so often: twisted vines, thick with leaves and flowers. */
+function vineArches(track: Track, look: TrackLook): THREE.Group {
   const g = new THREE.Group();
   const b = new PartBuilder();
-  const vine = toon(0x2f6b25);
-  const leaf = toon(0x4fa83a);
-  const flower = toon(0xff5f8f);
+  const vine = toon(0x7a5a3a, { kind: 'bark' });
+  const rich = quality().rich;
+  const leaf = [0, 1, 2].map((v) => leafClump(v, rich ? 46 : 18, 0.6, greensOf(look)));
+  const flowerCol = toon(0xff6f91);
   const rng = new Rng(44);
   for (let s = 90; s < track.length - 120; s += 130) {
     if (track.inGap(s) || track.kickerHeight(s, 0) > 0) continue;
@@ -656,16 +786,30 @@ function vineArches(track: Track): THREE.Group {
     node.position.set(k.p.x, k.p.y, k.p.z);
     node.rotation.y = Math.atan2(k.t.x, k.t.z);
     g.add(node);
-    const hw = k.halfWidth + 1.2;
-    b.add(node, GEO.torus, vine, { pos: [0, 0, 0], rot: [0, Math.PI / 2, 0], scale: [hw, hw * 0.55, 0.6] });
-    for (let i = 0; i < 26; i++) {
-      const a = rng.range(0.15, Math.PI - 0.15);
-      const x = Math.cos(a) * hw;
-      const y = Math.sin(a) * hw * 0.55;
-      if (y < 4) continue;
-      b.add(node, GEO.sphereLo, rng.next() < 0.12 ? flower : leaf, { pos: [x, y, rng.range(-0.3, 0.3)], scale: [0.5, 0.25, 0.4] });
+    const hw = k.halfWidth + 1.4;
+    const H = Math.max(8.5, hw * 0.55);
+    const at = (a: number) => new THREE.Vector3(Math.cos(a) * hw, Math.sin(a) * H - 0.6, 0);
+    // Two stems wound round each other.
+    for (const ph of [0, Math.PI]) {
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i <= 30; i++) {
+        const a = (i / 30) * Math.PI;
+        pts.push(at(a).add(new THREE.Vector3(Math.cos(a) * Math.cos(i * 0.9 + ph) * 0.3, Math.sin(a) * Math.cos(i * 0.9 + ph) * 0.3, Math.sin(i * 0.9 + ph) * 0.35)));
+      }
+      const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), rich ? 60 : 30, 0.26, 7);
+      const uv = tube.getAttribute('uv') as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i), uv.getX(i) * 18);
+      b.add(node, keepUv(tube), vine);
+    }
+    const count = rich ? 34 : 22;
+    for (let i = 0; i < count; i++) {
+      const a = 0.12 + ((i + rng.next()) / count) * (Math.PI - 0.24);
+      const p = at(a);
+      const sc = rng.range(0.6, 1.15);
+      b.add(node, leaf[i % 3]!, LEAF(), { pos: [p.x, p.y + 0.15, rng.range(-0.35, 0.35)], rot: [0, rng.range(0, 6), 0], scale: [sc, sc * 0.75, sc] });
+      if (rng.next() < 0.3) b.add(node, GEO.sphereLo, flowerCol, { pos: [p.x + rng.range(-0.5, 0.5), p.y + sc * 0.5, 0.75], scale: [0.17, 0.17, 0.1] });
       // Dangling vines — well above kart height.
-      if (rng.next() < 0.3) b.add(node, GEO.cylinder, vine, { pos: [x, y - 0.9, 0], scale: [0.05, 1.8, 0.05] });
+      if (p.y > 6.4 && rng.next() < 0.4) b.add(node, GEO.cylinder, toon(0x4f8a34), { pos: [p.x, p.y - 0.9, 0], scale: [0.04, 1.8, 0.04] });
     }
   }
   b.build();
@@ -673,40 +817,24 @@ function vineArches(track: Track): THREE.Group {
 }
 
 /** Instanced jungle: palms, broadleaf trees, ferns, bushes, rocks, flowers. */
-function scenery(props: Props): THREE.Group {
-  const g = new THREE.Group();
-  const protos = {
-    palm: proto(palm),
-    tree: proto(broadleaf),
-    fern: proto((b, n) => {
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2;
-        b.add(n, GEO.cone, toon(i % 2 ? 0x2e8a3a : 0x47a843), { pos: [Math.sin(a) * 0.6, 0.5, Math.cos(a) * 0.6], rot: [Math.cos(a) * 0.9, 0, -Math.sin(a) * 0.9], scale: [0.25, 1.4, 0.08] });
-      }
-    }),
-    bush: proto((b, n) => {
-      for (const [x, z, s] of [[0, 0, 1.2], [0.9, 0.3, 0.9], [-0.8, -0.2, 1.0]] as const) b.add(n, GEO.sphereLo, toon(0x3c8f30), { pos: [x, s * 0.6, z], scale: [s, s * 0.8, s] });
-    }),
-    rock: proto((b, n) => {
-      b.add(n, GEO.sphereLo, toon(0x8d8a80), { pos: [0, 0.3, 0], rot: [0.3, 0.5, 0.1], scale: [1.2, 0.8, 1.0] });
-      b.add(n, GEO.sphereLo, toon(0x5f8f3e), { pos: [0.1, 0.8, 0], scale: [0.8, 0.15, 0.7] });
-    }),
-    flower: proto((b, n) => {
-      b.add(n, GEO.cylinder, toon(0x3f8a2c), { pos: [0, 0.4, 0], scale: [0.04, 0.8, 0.04] });
-      b.add(n, GEO.sphereLo, toon(0xff6a3d), { pos: [0, 0.85, 0], scale: [0.25, 0.12, 0.25] });
-      b.add(n, GEO.sphereLo, toon(0xffd43a), { pos: [0, 0.9, 0], scale: 0.08 });
-    }),
+function scenery(props: Props, look: TrackLook, scatter: Scatter): void {
+  const greens = greensOf(look);
+  const make = (draw: (b: PartBuilder, n: THREE.Object3D, d: Detail, g: Greens) => void): PropGeo => ({
+    near: proto((b, n) => draw(b, n, nearDetail(), greens)),
+    far: proto((b, n) => draw(b, n, 0, greens)),
+  });
+  const kinds: Record<SceneryKind, { prop: PropGeo; tree: boolean; lod: number; reach?: number }> = {
+    palm: { prop: make(palm), tree: true, lod: 45 },
+    tree: { prop: make(broadleaf), tree: true, lod: 45 },
+    fern: { prop: make(fern), tree: false, lod: 45, reach: 130 },
+    bush: { prop: make(bush), tree: false, lod: 50, reach: 200 },
+    rock: { prop: make((b, n, d, g) => rock(b, n, d, g)), tree: false, lod: 50, reach: 220 },
+    flower: { prop: make(flower), tree: false, lod: 200, reach: 100 },
   };
-  for (const kind of Object.keys(protos) as SceneryKind[]) {
-    const placements = props.scenery[kind].map(placementMatrix);
-    for (const [mat, geo] of protos[kind]) {
-      const inst = new THREE.InstancedMesh(geo, mat, placements.length);
-      placements.forEach((pm, i) => inst.setMatrixAt(i, pm));
-      inst.castShadow = kind === 'palm' || kind === 'tree';
-      g.add(inst);
-    }
+  for (const kind of Object.keys(kinds) as SceneryKind[]) {
+    const k = kinds[kind];
+    scatter.add(k.prop, props.scenery[kind].map(placementMatrix), { cell: k.tree ? 45 : 60, cast: k.tree || kind === 'rock', receive: true, lod: k.lod, reach: k.reach, vary: 0.13 });
   }
-  return g;
 }
 
 /** A prop's transform. */
@@ -715,31 +843,12 @@ function placementMatrix(p: Placement): THREE.Matrix4 {
   return new THREE.Matrix4().compose(new THREE.Vector3(p.x, p.y, p.z), q, new THREE.Vector3(p.scale, p.scale * p.sy, p.scale));
 }
 
-/** A water texture: blue with drifting white ripples. */
-function waterTexture(): THREE.CanvasTexture {
-  return canvasTexture(128, 128, (c) => {
-    c.fillStyle = '#3a9fb8';
-    c.fillRect(0, 0, 128, 128);
-    const rng = new Rng(8);
-    c.strokeStyle = 'rgba(255,255,255,0.55)';
-    c.lineWidth = 3;
-    for (let i = 0; i < 16; i++) {
-      const x = rng.range(0, 128);
-      const y = rng.range(0, 128);
-      c.beginPath();
-      c.moveTo(x, y);
-      c.quadraticCurveTo(x + 6, y - 4, x + 16, y);
-      c.stroke();
-    }
-  });
-}
-
 /**
  * A creek winding across the map: a water ribbon along the polyline with
  * muddy banks, just above the jungle floor. Where it crosses the road (which
  * dips to the same level there) the water runs over the road surface.
  */
-function stream(path: { x: number; z: number }[]): { mesh: THREE.Mesh; swell(grow: number): void } {
+function stream(path: { x: number; z: number }[], look: TrackLook, scatter: Scatter): { mesh: THREE.Mesh; swell(grow: number): void } {
   const curve = new THREE.CatmullRomCurve3(path.map((p) => new THREE.Vector3(p.x, 0, p.z)));
   const n = 220;
   const pts = curve.getSpacedPoints(n);
@@ -747,50 +856,42 @@ function stream(path: { x: number; z: number }[]): { mesh: THREE.Mesh; swell(gro
   const half = 7;
   const ribbon = (y: number, widen: number): THREE.BufferGeometry => {
     const pos: number[] = [];
-    const uv: number[] = [];
+    const across: number[] = [];
     const idx: number[] = [];
-    let along = 0;
     for (let i = 0; i <= n; i++) {
       const p = pts[i]!;
       const t = new THREE.Vector3().subVectors(pts[Math.min(i + 1, n)]!, pts[Math.max(i - 1, 0)]!).normalize();
       const side = new THREE.Vector3(-t.z, 0, t.x);
       // A little width variation so it reads as a natural creek.
       const w = half * widen * (0.85 + 0.15 * Math.sin(i * 0.37));
-      if (i > 0) along += p.distanceTo(pts[i - 1]!);
       for (const s of [-1, 1]) {
         pos.push(p.x + side.x * w * s, y, p.z + side.z * w * s);
-        uv.push(s < 0 ? 0 : 2, along / 14);
+        across.push(s);
       }
     }
     for (let i = 0; i < n; i++) idx.push(i * 2, i * 2 + 2, i * 2 + 1, i * 2 + 1, i * 2 + 2, i * 2 + 3);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setAttribute('across', new THREE.Float32BufferAttribute(across, 1));
     geo.setIndex(idx);
     geo.computeVertexNormals();
     return geo;
   };
   const water = new THREE.Mesh(
     ribbon(WATER_Y, 1),
-    new THREE.MeshToonMaterial({
-      map: waterTexture(),
-      gradientMap: toon(0).gradientMap,
-      emissive: 0x0b2a30,
-      transparent: true,
-      opacity: 0.88,
-      side: THREE.DoubleSide,
-    }),
+    waterMaterial({ shallow: look.waterShallow, deep: look.waterDeep, opacity: 0.88 }),
   );
   water.renderOrder = 1;
+  water.receiveShadow = true;
   // Muddy banks: a wider, darker ribbon just under the water.
   water.add(
     new THREE.Mesh(
       ribbon(-0.47, 1.35),
-      new THREE.MeshToonMaterial({ color: 0x5a4126, gradientMap: toon(0).gradientMap, side: THREE.DoubleSide }),
+      lit({ color: 0x5a4126, side: THREE.DoubleSide }),
     ),
   );
   // Mossy stones along the edges.
-  const stones = new THREE.InstancedMesh(GEO.sphereLo, toon(0x7f8a6e), 90);
+  const stones: THREE.Matrix4[] = [];
   const rng = new Rng(31);
   const m = new THREE.Matrix4();
   for (let i = 0; i < 90; i++) {
@@ -800,12 +901,12 @@ function stream(path: { x: number; z: number }[]): { mesh: THREE.Mesh; swell(gro
     const sc = rng.range(0.35, 0.9);
     m.compose(
       new THREE.Vector3(p.x + Math.cos(a) * r, -0.45, p.z + Math.sin(a) * r),
-      new THREE.Quaternion(),
-      new THREE.Vector3(sc * 1.3, sc * 0.6, sc),
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), a * 3),
+      new THREE.Vector3(sc * 1.2, sc * 0.9, sc),
     );
-    stones.setMatrixAt(i, m);
+    stones.push(m.clone());
   }
-  water.add(stones);
+  scatter.add({ near: proto((b, n) => rock(b, n, nearDetail(), greensOf(look))), far: proto((b, n) => rock(b, n, 0, greensOf(look))) }, stones, { lod: 40, cast: true, receive: true });
   let swollen = 1;
   return {
     mesh: water,
@@ -826,10 +927,10 @@ function stream(path: { x: number; z: number }[]): { mesh: THREE.Mesh; swell(gro
  * would look dry while still dragging at the kart. This sheet follows the
  * road surface exactly over the wet stretch, overlapping the creek either side.
  */
-function fords(track: Track): { mesh: THREE.Mesh; set(s0: number, s1: number): void }[] {
+function fords(track: Track, look: TrackLook): { mesh: THREE.Mesh; set(s0: number, s1: number): void }[] {
   const geometry = (s0: number, s1: number) => {
     const pos: number[] = [];
-    const uv: number[] = [];
+    const across: number[] = [];
     const idx: number[] = [];
     const span = track.wrap(s1 - s0);
     const steps = Math.ceil(span);
@@ -840,13 +941,14 @@ function fords(track: Track): { mesh: THREE.Mesh; set(s0: number, s1: number): v
       for (const side of [-1, 1]) {
         const p = track.pointAt(s, side * hw);
         pos.push(p.x + k.n.x * 0.1, p.y + k.n.y * 0.1, p.z + k.n.z * 0.1);
-        uv.push(side < 0 ? 0 : 2, s / 14);
+        // Foam gathers where you drive in and out.
+        across.push((i / steps) * 2 - 1);
       }
     }
     for (let i = 0; i < steps; i++) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setAttribute('across', new THREE.Float32BufferAttribute(across, 1));
     geo.setIndex(idx);
     geo.computeVertexNormals();
     return geo;
@@ -854,16 +956,10 @@ function fords(track: Track): { mesh: THREE.Mesh; set(s0: number, s1: number): v
   return track.waters.map((w) => {
     const mesh = new THREE.Mesh(
       geometry(w.s0, w.s1),
-      new THREE.MeshToonMaterial({
-        map: waterTexture(),
-        gradientMap: toon(0).gradientMap,
-        emissive: 0x0b2a30,
-        transparent: true,
-        opacity: 0.85,
-        side: THREE.DoubleSide,
-      }),
+      waterMaterial({ shallow: look.waterShallow, deep: look.waterDeep, opacity: 0.8 }),
     );
     mesh.renderOrder = 2;
+    mesh.receiveShadow = true;
     let built = [w.s0, w.s1];
     return {
       mesh,
@@ -886,7 +982,7 @@ function fords(track: Track): { mesh: THREE.Mesh; set(s0: number, s1: number): v
  * through. All instanced. The leaves cast no shadows — under a closed roof
  * that would black out the road — the light shafts do the dappling instead.
  */
-function canopy(track: Track, trunks: Placement[]): THREE.Group {
+function canopy(track: Track, trunks: Placement[], look: TrackLook, scatter: Scatter, landmark: Landmark | null): THREE.Group {
   const g = new THREE.Group();
   const rng = new Rng(57);
   const m = new THREE.Matrix4();
@@ -894,78 +990,74 @@ function canopy(track: Track, trunks: Placement[]): THREE.Group {
   const up = new THREE.Vector3(0, 1, 0);
 
   // Leaf roof: clumps on a lattice along and across the course.
-  const leafGeo = new THREE.IcosahedronGeometry(1, 0);
-  const leafMats = [toon(0x1f5a23), toon(0x2d7230), toon(0x3e8a37)];
   const leaves: THREE.Matrix4[][] = [[], [], []];
-  for (let s = 0; s < track.length; s += 5) {
+  for (let s = 0; s < track.length; s += 6) {
     const k = track.at(s);
-    for (let lat = -k.halfWidth - 26; lat <= k.halfWidth + 26; lat += 6.5) {
+    for (let lat = -k.halfWidth - 26; lat <= k.halfWidth + 26; lat += 8.5) {
       const p = track.pointAt(s + rng.range(-2, 2), lat + rng.range(-2, 2));
-      const sc = rng.range(4.5, 7.5);
+      const sc = rng.range(5.5, 9);
+      const open = landmark?.clears(p.x, p.z);
       q.setFromAxisAngle(up, rng.range(0, Math.PI * 2));
-      m.compose(new THREE.Vector3(p.x, k.p.y + rng.range(12.5, 16), p.z), q, new THREE.Vector3(sc, sc * 0.45, sc));
-      leaves[Math.floor(rng.next() * 3)]!.push(m.clone());
+      m.compose(new THREE.Vector3(p.x, k.p.y + rng.range(13, 17), p.z), q, new THREE.Vector3(sc, sc * 0.45, sc));
+      const list = leaves[Math.floor(rng.next() * 3)]!;
+      // Open to the sky over the landmark.
+      if (!open) list.push(m.clone());
     }
   }
-  leaves.forEach((list, i) => {
-    const inst = new THREE.InstancedMesh(leafGeo, leafMats[i]!, list.length);
-    list.forEach((pm, j) => inst.setMatrixAt(j, pm));
-    g.add(inst);
-  });
+  // Seen from below, so the roof is lit upside down: bright where it is thin.
+  const roof: Greens = { dark: new THREE.Color(look.leafDark).lerp(new THREE.Color(look.leafLight), 0.4).getHex(), light: 0x9cc862 };
+  const rich = quality().rich;
+  leaves.forEach((list, i) =>
+    scatter.add(simple(LEAF(), upsideDown(leafClump(i, rich ? 220 : 50, 0.27, roof, 1)), upsideDown(leafClump(i, rich ? 24 : 0, 0.5, roof, 1))), list, { cell: 60, lod: 55, vary: 0.2 }),
+  );
 
   // Giant trunks holding it up, with buttress roots.
-  const b = new PartBuilder();
-  const node = new THREE.Object3D();
-  b.add(node, GEO.cylinder, toon(0x5b4330), { pos: [0, 8, 0], scale: [1.0, 16, 1.0] });
-  for (let i = 0; i < 5; i++) {
-    const a = (i / 5) * Math.PI * 2;
-    b.add(node, GEO.box, toon(0x4e3927), { pos: [Math.cos(a) * 1.1, 1.2, Math.sin(a) * 1.1], rot: [0, -a, 0.35], scale: [1.6, 2.6, 0.3] });
-  }
-  b.add(node, GEO.cylinder, toon(0x3f7d2c), { pos: [0, 6, 0], scale: [1.05, 0.8, 1.05] });
-  const trunk = b.geometries(node);
   const spots = trunks.map(placementMatrix);
-  for (const [mat, geo] of trunk) {
-    const inst = new THREE.InstancedMesh(geo, mat, spots.length);
-    spots.forEach((pm, j) => inst.setMatrixAt(j, pm));
-    inst.castShadow = true;
-    g.add(inst);
-  }
+  const tall = (d: Detail) => giantTrunk(16, 1, d, 0x6a5038, look.verge, 2.1).clone().scale(1, 16, 1);
+  scatter.add(simple(baked('bark'), tall(nearDetail()), tall(0)), spots, { cell: 60, cast: true, receive: true, lod: 60, vary: 0.1 });
 
   // Hanging vines, well above kart height.
   const vineGeo = new THREE.CylinderGeometry(0.06, 0.04, 1, 5);
   vineGeo.translate(0, -0.5, 0);
-  const vines = new THREE.InstancedMesh(vineGeo, toon(0x2f6b25), 420);
+  const vines: THREE.Matrix4[] = [];
   for (let i = 0; i < 420; i++) {
     const s = rng.range(0, track.length);
     const k = track.at(s);
     const p = track.pointAt(s, rng.range(-k.halfWidth - 8, k.halfWidth + 8));
     m.compose(new THREE.Vector3(p.x, k.p.y + 13, p.z), new THREE.Quaternion(), new THREE.Vector3(1, rng.range(4, 8), 1));
-    vines.setMatrixAt(i, m);
+    vines.push(m.clone());
   }
-  g.add(vines);
+  scatter.add(simple(toon(0x3a6a2c), vineGeo), vines, { cell: 80, reach: 120 });
 
   // Sunbeams: tall additive cones angled down through gaps in the roof.
-  const beamMat = new THREE.MeshBasicMaterial({
-    map: canvasTexture(4, 64, (c) => {
-      const grad = c.createLinearGradient(0, 0, 0, 64);
-      grad.addColorStop(0, 'rgba(255,250,200,0)');
-      grad.addColorStop(0.35, 'rgba(255,250,200,0.5)');
-      grad.addColorStop(1, 'rgba(255,250,200,0)');
-      c.fillStyle = grad;
-      c.fillRect(0, 0, 4, 64);
-    }),
+  // They fade out toward their outline, so they read as light and not as glass.
+  const beamMat = new THREE.ShaderMaterial({
     transparent: true,
-    opacity: 0.55,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
-    side: THREE.DoubleSide,
-    fog: false,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying float vFace;
+      void main() {
+        vUv = uv;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vFace = max(0.0, dot(normalize(normalMatrix * normal), normalize(-mv.xyz)));
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: /* glsl */ `
+      varying vec2 vUv;
+      varying float vFace;
+      void main() {
+        float along = smoothstep(0.0, 0.4, vUv.y) * (1.0 - smoothstep(0.6, 1.0, vUv.y));
+        gl_FragColor = vec4(vec3(1.0, 0.95, 0.7) * 0.2 * along * vFace * vFace, 1.0);
+      }`,
   });
   const beamGeo = new THREE.CylinderGeometry(1.2, 3.2, 16, 12, 1, true);
-  for (let i = 0; i < 34; i++) {
+  for (let i = 0; i < 26; i++) {
     const s = rng.range(0, track.length);
     const k = track.at(s);
-    const p = track.pointAt(s, rng.range(-k.halfWidth, k.halfWidth));
+    // Off the racing line, where they never wash out what is ahead.
+    const p = track.pointAt(s, (rng.next() < 0.5 ? -1 : 1) * k.halfWidth * rng.range(0.6, 1.3));
     const beam = new THREE.Mesh(beamGeo, beamMat);
     beam.position.set(p.x + 2, k.p.y + 7, p.z + 1);
     beam.rotation.set(0.18, 0, -0.22);
@@ -974,17 +1066,33 @@ function canopy(track: Track, trunks: Placement[]): THREE.Group {
   return g;
 }
 
+/** A copy with its shading flipped top to bottom. */
+function upsideDown(g0: THREE.BufferGeometry): THREE.BufferGeometry {
+  const g = g0.clone();
+  g.scale(1, -1, 1);
+  const nor = g.getAttribute('normal') as THREE.BufferAttribute;
+  // Turned halfway back up, so sky light still finds it.
+  for (let i = 0; i < nor.count; i++) nor.setY(i, Math.abs(nor.getY(i)) * 0.8 + 0.35);
+  // Light soaks through a leaf roof: from below it is brighter than a crown's core.
+  // (Desktop leaves already glow with the sun behind them.)
+  const lift = quality().rich ? 0.62 : 1.7;
+  const col = g.getAttribute('color') as THREE.BufferAttribute;
+  for (let i = 0; i < col.count; i++) col.setXYZ(i, col.getX(i) * lift, col.getY(i) * lift, col.getZ(i) * lift * 0.76);
+  return g;
+}
+
 /** Vine ropes strung between wooden posts, along every barrier segment. */
-function vineRails(track: Track): THREE.Group {
+function vineRails(track: Track, look: TrackLook): THREE.Group {
   const g = new THREE.Group();
   const n = track.walls.length;
   // Twig stubs rather than posts: knobbly, tapering, a little off true.
-  const postGeo = new THREE.CylinderGeometry(0.05, 0.16, WALL_STACK_HEIGHT + 0.3, 5);
-  const ropeGeo = new THREE.CylinderGeometry(0.06, 0.06, 1, 5);
-  ropeGeo.rotateX(Math.PI / 2);
-  const posts = new THREE.InstancedMesh(postGeo, toon(0x6b4524), n);
-  const ROPES = 4;
-  const ropes = new THREE.InstancedMesh(ropeGeo, toon(0x3f7d2c), n * ROPES);
+  const postGeo = new THREE.CylinderGeometry(0.07, 0.19, WALL_STACK_HEIGHT + 0.3, 7);
+  const ropeGeo = ropeGeometry(greensOf(look));
+  const posts = new THREE.InstancedMesh(postGeo, toon(look.log, { kind: 'wood' }), n);
+  const ROPES = 3;
+  const ropes = new THREE.InstancedMesh(ropeGeo, LEAF(), n * ROPES);
+  // One mesh each for the whole course (they snap off mid-race), so only the posts pay for shadows.
+  posts.castShadow = true;
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   track.walls.forEach((w, i) => {
@@ -1004,48 +1112,46 @@ function vineRails(track: Track): THREE.Group {
   return g;
 }
 
+/** One span of vine rope, 1 m along Z: sagging between its posts, sprouting leaves. */
+function ropeGeometry(greens: Greens): THREE.BufferGeometry {
+  const bd = new PartBuilder();
+  const node = new THREE.Object3D();
+  const pts = Array.from({ length: 7 }, (_, i) => new THREE.Vector3(0, -0.16 * (1 - (i / 3 - 1) ** 2), i / 6 - 0.5));
+  bd.add(node, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 5, 0.085, 4), toon(0x6f8a3c, { kind: 'leaf' }));
+  const leaf = leafClump(1, quality().rich ? 7 : 2, 0.95, greens, 0);
+  for (const [z, s] of [[-0.3, 0.22], [0.2, 0.24]] as const) bd.add(node, leaf, LEAF(), { pos: [0, -0.12, z], scale: [s, s, s * 0.35] });
+  return [...bd.geometries(node).values()][0]!;
+}
+
 /**
  * The treetop world: a round branch under every stretch of road (breaking at
  * the gaps, where it meets a trunk), giant trees with leafy crowns, and a
  * rolling sea of treetops far below that hides the ground.
  */
-function branchesAndTrees(track: Track, props: Props): THREE.Group {
+function branchesAndTrees(track: Track, props: Props, look: TrackLook, scatter: Scatter): THREE.Group {
   const g = new THREE.Group();
   const rng = new Rng(71);
-  const bark = new THREE.MeshToonMaterial({ map: barkTexture(), gradientMap: toon(0).gradientMap });
-  (bark.map as THREE.Texture).repeat.set(3, 1);
+  const bark = roadMaterial(look, THREE.DoubleSide);
 
   // Branches: the road's own cross-section, swept along every unbroken run.
   for (const run of roadRuns(track)) g.add(branchMesh(track, run, bark));
-  g.add(branchDetails(track, rng));
+  branchDetails(track, rng, look, scatter);
 
   // Giant trees: a trunk at each end of every gap (the branches grow from
   // them) and at intervals along the course, off to the outside.
-  const trunkGeo = new THREE.CylinderGeometry(1, 1.25, 1, 14);
-  trunkGeo.translate(0, 0.5, 0);
-  const crown = new THREE.IcosahedronGeometry(1, 1);
-  const crownMats = [toon(0x2f7d2a), toon(0x3f9a34), toon(0x4fae3a)];
   const spots = props.giants;
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
-  const trunks = new THREE.InstancedMesh(trunkGeo, toon(0x5b4330), spots.length);
   const crowns: THREE.Matrix4[][] = [[], [], []];
-  spots.forEach((t, i) => {
-    m.compose(new THREE.Vector3(t.x, -0.5, t.z), q, new THREE.Vector3(t.r, t.top + 0.5, t.r));
-    trunks.setMatrixAt(i, m);
+  // The gap-end trunks stand right at the road's edge: no flare up there.
+  giantTrunks(scatter, spots.map((t) => ({ x: t.x, y: -0.5, z: t.z, h: t.top + 0.5, r: t.r })));
+  spots.forEach((t) =>
     t.crowns.forEach((c, j) => {
       m.compose(new THREE.Vector3(c.x, c.y, c.z), q, new THREE.Vector3(c.scale, c.scale * 0.6, c.scale));
       crowns[j % 3]!.push(m.clone());
-    });
-  });
-  trunks.castShadow = true;
-  g.add(trunks);
-  crowns.forEach((list, i) => {
-    const inst = new THREE.InstancedMesh(crown, crownMats[i]!, list.length);
-    list.forEach((pm, j) => inst.setMatrixAt(j, pm));
-    inst.castShadow = true;
-    g.add(inst);
-  });
+    }),
+  );
+  crowns.forEach((list, i) => scatter.add(giantCrown(look, i), list, { cell: 70, cast: true, receive: true, lod: 110 }));
 
   // The sea of treetops below.
   let minX = Infinity;
@@ -1073,12 +1179,7 @@ function branchesAndTrees(track: Track, props: Props): THREE.Group {
       sea[Math.floor(rng.next() * 3)]!.push(m.clone());
     }
   }
-  const seaMats = [toon(0x2a6a26), toon(0x347d2c), toon(0x3f8f34)];
-  sea.forEach((list, i) => {
-    const inst = new THREE.InstancedMesh(crown, seaMats[i]!, list.length);
-    list.forEach((pm, j) => inst.setMatrixAt(j, pm));
-    g.add(inst);
-  });
+  sea.forEach((list, i) => scatter.add(giantCrown(look, i, false), list, { cell: 140, receive: true, lod: 15, vary: 0.2 }));
   return g;
 }
 
@@ -1114,6 +1215,7 @@ function branchMesh(track: Track, [first, count]: [number, number], bark: THREE.
   const n = track.samples.length;
   const pos: number[] = [];
   const uv: number[] = [];
+  const lane: number[] = [];
   const idx: number[] = [];
   for (let k = 0; k < count; k++) {
     const smp = track.samples[(first + k) % n]!;
@@ -1125,7 +1227,10 @@ function branchMesh(track: Track, [first, count]: [number, number], bark: THREE.
       const x = a * Math.sign(c) * Math.pow(Math.abs(c), 2 / BRANCH_N);
       const y = b * Math.sign(sn) * Math.pow(Math.abs(sn), 2 / BRANCH_N) - b;
       pos.push(smp.p.x + smp.r.x * x + smp.n.x * y, smp.p.y + smp.r.y * x + smp.n.y * y, smp.p.z + smp.r.z * x + smp.n.z * y);
-      uv.push((j / SEG) * 6, (first + k) / 7);
+      uv.push(x / ROAD_TILE + (y * Math.sign(c)) / ROAD_TILE, ((first + k) / n) * Math.round(n / ROAD_TILE));
+      // Down the flanks, count the drop as distance past the edge.
+      const hw = smp.halfWidth + WALL_THICK;
+      lane.push(Math.sign(x) * (Math.abs(x) + (Math.abs(x) > hw ? 0 : -y)), hw, first + k, 10);
     }
   }
   const ring = SEG + 1;
@@ -1138,10 +1243,10 @@ function branchMesh(track: Track, [first, count]: [number, number], bark: THREE.
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('lane', new THREE.Float32BufferAttribute(lane, 4));
   geo.setIndex(idx);
   geo.computeVertexNormals();
   const mesh = new THREE.Mesh(geo, bark);
-  (mesh.material as THREE.Material).side = THREE.DoubleSide;
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   // Rounded ends where the branch meets a real gap (not where a piece is cut out to snap later).
@@ -1151,7 +1256,7 @@ function branchMesh(track: Track, [first, count]: [number, number], bark: THREE.
       const beyond = track.samples[(first + (k === 0 ? -1 : count) + n) % n]!;
       if (beyond.road) continue;
       const { a, b } = branchProfile(smp.halfWidth);
-      const cap = new THREE.Mesh(GEO.sphere, bark);
+      const cap = new THREE.Mesh(GEO.sphere, toon(0x7a5638, { kind: 'bark' }));
       cap.scale.set(a, b, a * 0.5);
       cap.position.set(smp.p.x - smp.n.x * b, smp.p.y - smp.n.y * b, smp.p.z - smp.n.z * b);
       cap.lookAt(cap.position.x + smp.t.x, cap.position.y + smp.t.y, cap.position.z + smp.t.z);
@@ -1166,8 +1271,7 @@ function branchMesh(track: Track, [first, count]: [number, number], bark: THREE.
  * What makes a branch read as a branch: side shoots reaching out with leaf
  * clusters, moss along the top edges, shelf fungus and knots on the flanks.
  */
-function branchDetails(track: Track, rng: Rng): THREE.Group {
-  const g = new THREE.Group();
+function branchDetails(track: Track, rng: Rng, look: TrackLook, scatter: Scatter): void {
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const e = new THREE.Euler();
@@ -1231,21 +1335,14 @@ function branchDetails(track: Track, rng: Rng): THREE.Group {
       knots.push(m.clone());
     }
   }
-  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], shadow = false) => {
-    if (!list.length) return;
-    const inst = new THREE.InstancedMesh(geo, mat, list.length);
-    list.forEach((pm, i) => inst.setMatrixAt(i, pm));
-    inst.castShadow = shadow;
-    g.add(inst);
-  };
-  const shootGeo = new THREE.CylinderGeometry(0.55, 1, 1, 8);
-  add(shootGeo, toon(0x6e4c2e), shoots, true);
-  const leafGeo = new THREE.IcosahedronGeometry(1, 0);
-  [toon(0x2f7d2a), toon(0x3f9a34), toon(0x5bb544)].forEach((mat, i) => add(leafGeo, mat, leafSpots[i]!, true));
-  add(GEO.sphereLo, toon(0x5e8f3a), moss);
-  add(GEO.sphere, toon(0xd9b98a), fungus);
-  add(GEO.sphereLo, toon(0x5a3d22), knots);
-  return g;
+  const wood = (hex: number) => toon(hex, { kind: 'bark' });
+  scatter.add(simple(wood(0x7a5638), new THREE.CylinderGeometry(0.5, 1, 1, 9)), shoots, { cell: 70, cast: true, receive: true });
+  leafSpots.forEach((list, i) => scatter.add(giantCrown(look, i), list, { cell: 70, cast: true, receive: true, lod: 45 }));
+  const rich = quality().rich;
+  const mossy: Greens = { dark: look.leafDark, light: look.verge };
+  scatter.add(simple(LEAF(), leafClump(0, rich ? 60 : 16, 0.3, mossy, 1), leafClump(0, 0, 0.3, mossy, 1)), moss, { cell: 60, lod: 40, reach: 160, receive: true });
+  scatter.add(simple(toon(0xe2bd8a), GEO.sphere), fungus, { cell: 80, reach: 120 });
+  scatter.add(simple(wood(0x5f4229), GEO.sphereLo), knots, { cell: 80, reach: 120 });
 }
 
 /** A glowing lava fissure under each road gap. */
@@ -1255,7 +1352,7 @@ function fissures(track: Track): THREE.Mesh[] {
     const len = track.wrap(gap.s1 - gap.s0) + 4;
     const mesh = new THREE.Mesh(
       new THREE.BoxGeometry(mid.halfWidth * 2 + 30, 1, len),
-      new THREE.MeshBasicMaterial({ color: 0xff6a1a }),
+      lavaMaterial(0.8),
     );
     mesh.position.set(mid.p.x, mid.p.y - 4.5, mid.p.z);
     mesh.rotation.y = Math.atan2(mid.t.x, mid.t.z);
@@ -1271,7 +1368,7 @@ function fissures(track: Track): THREE.Mesh[] {
  * warning, crashes across the road when it goes active, leaving its trunk
  * lying where the sim's bump is and its crown heaped over the blocked half.
  */
-function fallingTree(track: Track, def: Extract<NonNullable<Track['def']['events']>[number], { kind: 'treefall' }>) {
+function fallingTree(track: Track, def: Extract<NonNullable<Track['def']['events']>[number], { kind: 'treefall' }>, look: TrackLook) {
   const g = new THREE.Group();
   const s = track.anchor(def);
   const k = track.at(s);
@@ -1291,13 +1388,12 @@ function fallingTree(track: Track, def: Extract<NonNullable<Track['def']['events
   g.add(tree);
   const bd = new PartBuilder();
   const LEN = 26;
-  bd.add(tree, GEO.cylinder, toon(0x5b4330), { pos: [0, LEN / 2, 0], scale: [0.85, LEN, 0.85] });
-  for (let i = 0; i < 4; i++) {
-    const ang = (i / 4) * Math.PI * 2;
-    bd.add(tree, GEO.box, toon(0x4e3927), { pos: [Math.cos(ang) * 0.9, 0.8, Math.sin(ang) * 0.9], rot: [0, -ang, 0.35], scale: [1.3, 1.8, 0.25] });
-  }
-  for (const [x, y, z, r] of [[0, LEN, 0, 4.2], [2.6, LEN - 2.5, 1, 3.2], [-2.4, LEN - 2, -1, 3.4], [0.5, LEN + 2.4, -1.5, 3]] as const)
-    bd.add(tree, GEO.sphereLo, toon(y > LEN ? 0x4ea83c : 0x2f7d2a), { pos: [x, y, z], scale: [r, r * 0.8, r] });
+  bd.add(tree, keepUv(giantTrunk(LEN, 0.85, nearDetail(), 0x6b4e36, look.verge).clone().scale(0.85, LEN, 0.85)), baked('bark'));
+  const rich = quality().rich;
+  const crownOf = (v: number) => leafClump(v, rich ? 220 : 60, rich ? 0.24 : 0.36, greensOf(look), 2);
+  ([[0, LEN, 0, 4.2], [2.6, LEN - 2.5, 1, 3.2], [-2.4, LEN - 2, -1, 3.4], [0.5, LEN + 2.4, -1.5, 3]] as const).forEach(([x, y, z, r], i) =>
+    bd.add(tree, crownOf(i % 3), LEAF(), { pos: [x, y, z], scale: [r, r * 0.8, r] }),
+  );
   bd.build();
 
   // What the crown leaves on the road: branches and leaves over the blocked half.
@@ -1310,8 +1406,8 @@ function fallingTree(track: Track, def: Extract<NonNullable<Track['def']['events
       const lat = def.blocked * rng.range(-0.5, k.halfWidth + 1);
       const p = track.pointAt(s + d + rng.range(-0.6, 0.6), lat);
       const sc = rng.range(1.0, 1.9);
-      dd.add(debris, GEO.sphereLo, toon(rng.next() < 0.5 ? 0x2f7d2a : 0x4ea83c), { pos: [p.x, p.y + sc * 0.35, p.z], scale: [sc * 1.2, sc * 0.6, sc] });
-      if (rng.next() < 0.4) dd.add(debris, GEO.cylinder, toon(0x6e4c2e), { pos: [p.x, p.y + 0.3, p.z], rot: [Math.PI / 2, rng.range(0, 3), 0.3], scale: [0.18, rng.range(2, 4), 0.18] });
+      dd.add(debris, leafClump(rng.next() < 0.5 ? 0 : 1, rich ? 60 : 24, 0.45, greensOf(look), 1), LEAF(), { pos: [p.x, p.y + sc * 0.35, p.z], scale: [sc * 1.2, sc * 0.6, sc] });
+      if (rng.next() < 0.4) dd.add(debris, GEO.cylinder, toon(0x7a5638, { kind: 'bark' }), { pos: [p.x, p.y + 0.3, p.z], rot: [Math.PI / 2, rng.range(0, 3), 0.3], scale: [0.18, rng.range(2, 4), 0.18] });
     }
   }
   dd.build();
@@ -1347,15 +1443,14 @@ function fallingTree(track: Track, def: Extract<NonNullable<Track['def']['events
  * cracks open across it during the warning (and it sags), then it falls away.
  * The broken stub — a bark ramp — appears, and the barrier over the drop goes.
  */
-function snappingBranch(track: Track, index: number, barriers: THREE.Object3D) {
+function snappingBranch(track: Track, index: number, barriers: THREE.Object3D, look: TrackLook) {
   const g = new THREE.Group();
   const range = track.snapRanges()[0]!;
   const def = track.def.events![index] as { rampHeight: number };
   const n = track.samples.length;
   const i0 = Math.ceil(range.s0);
   const count = Math.max(2, Math.floor(range.s1) - i0 + 2);
-  const bark = new THREE.MeshToonMaterial({ map: barkTexture(), gradientMap: toon(0).gradientMap });
-  (bark.map as THREE.Texture).repeat.set(3, 1);
+  const bark = roadMaterial(look, THREE.DoubleSide);
   const piece = branchMesh(track, [i0 % n, count], bark);
   // Cracks: dark jagged slashes across the top, revealed during the warning.
   const cracks = new THREE.Group();
@@ -1380,7 +1475,7 @@ function snappingBranch(track: Track, index: number, barriers: THREE.Object3D) {
     const smp = track.at(s);
     const h = (def.rampHeight * (s - r0)) / (r1 - r0);
     const p = track.pointAt(s + 0.5, 0);
-    rb.add(ramp, GEO.box, toon(0x7a5532), {
+    rb.add(ramp, GEO.box, toon(0x94694a, { kind: 'bark' }), {
       pos: [p.x, p.y + h / 2 + 0.05, p.z],
       rot: [0, Math.atan2(smp.t.x, smp.t.z), 0],
       scale: [smp.halfWidth * 2, h + 0.1, 1.02],

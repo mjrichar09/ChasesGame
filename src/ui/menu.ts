@@ -1,11 +1,12 @@
 /**
  * Title, gorilla select, pause and results screens.
  *
- * Plain DOM panels over the 3D view. Gorilla select leaves the middle of the
- * screen clear so the chosen gorilla, spinning on its podium in the real
- * scene, is the centrepiece.
+ * Plain DOM panels over the 3D view. Gorilla select keeps its words on
+ * the right: the left is the stage, where the chosen gorilla turns on its
+ * podium in the real scene with nothing drawn over it.
  */
 
+import { faceBg, sightBg } from './faces.js';
 import { GORILLAS, type Gorilla } from '../data/gorillas.js';
 import { TRACKS } from '../data/tracks/index.js';
 import type { Difficulty } from '../sim/driver.js';
@@ -31,6 +32,22 @@ export interface ResultRow {
 
 /** Which buttons the results show: solo, an online host, or an online player. */
 export type ResultsMode = 'solo' | 'host' | 'client';
+
+const help = (rows: [string, string][]) => `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
+const KEY_HELP = `
+  <div><h3>Keyboard</h3>${help([
+    ['W S / ↑ ↓', 'Drive, brake'], ['A D / ← →', 'Steer'], ['Space', 'Banana or item'], ['Q / E', 'Whack or fling, left / right'],
+    ['Hold F', 'Swagger move'], ['C', 'Look back'], ['Esc', 'Pause'],
+  ])}</div>
+  <div><h3>Controller</h3>${help([
+    ['RT / LT', 'Drive, brake'], ['Left stick', 'Steer'], ['A', 'Banana or item'], ['LB / RB', 'Whack or fling, left / right'],
+    ['Hold X', 'Swagger move'], ['Y', 'Look back'],
+  ])}</div>`;
+const TOUCH_HELP = `
+  <div>${help([
+    ['Left thumb', 'Slide anywhere on the left half to steer'], ['GAS / BRAKE', 'Pedals. Auto gas drives for you'],
+    ['Big button', 'Use your banana or item'], ['Snake buttons', 'Whack or fling, left / right'], ['Hold ★', 'Swagger move, when it lights up'],
+  ])}</div>`;
 
 export class Menu {
   readonly root: HTMLDivElement;
@@ -63,7 +80,9 @@ export class Menu {
       if (this.root.dataset.screen !== 'select') return;
       if (e.code === 'ArrowRight' || e.code === 'KeyD') this.pick((this.chosen + 1) % GORILLAS.length);
       if (e.code === 'ArrowLeft' || e.code === 'KeyA') this.pick((this.chosen + GORILLAS.length - 1) % GORILLAS.length);
-      if (e.code === 'Enter' || e.code === 'Space') {
+      // On a switch or the Controls button, those keys press it.
+      const onButton = e.target instanceof Element && e.target.closest('.switch, .controls');
+      if (!onButton && (e.code === 'Enter' || e.code === 'Space')) {
         this.onGesture?.();
         this.onStart?.(this.chosen);
       }
@@ -101,7 +120,7 @@ export class Menu {
     const cards = GORILLAS.map(
       (g, i) => `
         <button class="card" data-i="${i}" style="--c:${hex(g.kartColor)};--a:${hex(g.accent)}">
-          <span class="swatch" style="background:${hex(g.fur)}"></span>
+          <span class="swatch" style="${faceBg(i, hex(g.fur))}"></span>
           <span class="name">${escapeHtml(g.name)}</span>
         </button>`,
     ).join('');
@@ -109,29 +128,14 @@ export class Menu {
       <div class="select">
         <h2>CHOOSE YOUR GORILLA</h2>
         <div class="tracks">${TRACKS.map(
-          (t, i) => `<button class="track" data-t="${i}"><b>${escapeHtml(t.name)}</b><span>${escapeHtml(LOOKS[t.id]?.blurb ?? '')}</span></button>`,
+          (t, i) => `<button class="track" data-t="${i}"><i style="${sightBg(i, hex(LOOKS[t.id]?.fog ?? 0))}"></i><b>${escapeHtml(t.name)}</b><span>${escapeHtml(LOOKS[t.id]?.blurb ?? '')}</span></button>`,
         ).join('')}</div>
         <div class="who"><div class="who-name"></div><div class="who-tag"></div><div class="who-move"><b></b><span></span></div></div>
         <div class="cards">${cards}</div>
         <div class="select-foot">
-          <div class="keys">
-            <b>Drive</b> W/S or ↑↓ · <b>Steer</b> A/D or ←→ · <b>Banana / item</b> Space · <b>Whack / fling</b> Q / E · <b>Swagger</b> hold F · <b>Look back</b> C · <b>Pause</b> Esc<br>
-            <b>Controller</b> RT/LT drive · A item · <b>LB / RB snake swing / coconut fling</b> · hold X swagger · Y look back
-          </div>
-          ${
-            this.touch
-              ? `<div class="difficulty autogas-toggle" role="radiogroup" aria-label="Auto gas">
-            <span>Auto gas</span>
-            <button data-ag="on" class="${this.autoGas ? 'on' : ''}">On</button>
-            <button data-ag="off" class="${this.autoGas ? '' : 'on'}">Off</button>
-          </div>`
-              : ''
-          }
-          <div class="difficulty swagger-toggle" role="radiogroup" aria-label="Swagger">
-            <span>Swagger</span>
-            <button data-sw="on" class="${this.swagger ? 'on' : ''}">On</button>
-            <button data-sw="off" class="${this.swagger ? '' : 'on'}">Off</button>
-          </div>
+          <button class="controls" aria-expanded="false">Controls</button>
+          ${this.touch ? this.toggle('autogas-toggle', 'Auto gas', this.autoGas) : ''}
+          ${this.toggle('swagger-toggle', 'Swagger', this.swagger)}
           <div class="difficulty" role="radiogroup" aria-label="Opponents">
             <span>Rivals</span>
             ${(['chill', 'normal', 'wild'] as const)
@@ -140,6 +144,7 @@ export class Menu {
           </div>
           <button class="big go">RACE!</button>
         </div>
+        <div class="controls-sheet" hidden>${this.touch ? TOUCH_HELP : KEY_HELP}</div>
       </div>`;
     for (const card of this.root.querySelectorAll<HTMLButtonElement>('.card')) {
       card.addEventListener('click', () => {
@@ -157,21 +162,23 @@ export class Menu {
         this.pickTrack(Number(b.dataset.t));
       });
     }
-    for (const b of this.root.querySelectorAll<HTMLButtonElement>('.swagger-toggle button')) {
-      b.addEventListener('click', () => {
-        this.swagger = b.dataset.sw === 'on';
-        for (const o of this.root.querySelectorAll('.swagger-toggle button')) o.classList.toggle('on', o === b);
-        this.onSwagger?.(this.swagger);
-        this.showMove();
-      });
-    }
-    for (const b of this.root.querySelectorAll<HTMLButtonElement>('.autogas-toggle button')) {
-      b.addEventListener('click', () => {
-        this.autoGas = b.dataset.ag === 'on';
-        for (const o of this.root.querySelectorAll('.autogas-toggle button')) o.classList.toggle('on', o === b);
-        this.onAutoGas?.(this.autoGas);
-      });
-    }
+    this.onToggle('.swagger-toggle', (on) => {
+      this.swagger = on;
+      this.onSwagger?.(on);
+      this.showMove();
+    });
+    this.onToggle('.autogas-toggle', (on) => {
+      this.autoGas = on;
+      this.onAutoGas?.(on);
+    });
+    const help = this.root.querySelector<HTMLButtonElement>('.controls')!;
+    const sheet = this.root.querySelector<HTMLElement>('.controls-sheet')!;
+    const flip = () => {
+      sheet.hidden = !sheet.hidden;
+      help.setAttribute('aria-expanded', String(!sheet.hidden));
+    };
+    help.addEventListener('click', flip);
+    sheet.addEventListener('click', flip);
     for (const b of this.root.querySelectorAll<HTMLButtonElement>('.difficulty[aria-label="Opponents"] button')) {
       b.addEventListener('click', () => {
         this.difficulty = b.dataset.d as Difficulty;
@@ -181,6 +188,20 @@ export class Menu {
     }
     this.pickTrack(track);
     this.pick(initial);
+  }
+
+  /** A labelled on/off switch: one button, so a row of them fits a phone. */
+  private toggle(cls: string, label: string, on: boolean): string {
+    return `<button class="switch ${cls} ${on ? 'on' : ''}" role="switch" aria-checked="${on}">${label}<i></i></button>`;
+  }
+
+  private onToggle(sel: string, change: (on: boolean) => void): void {
+    const b = this.root.querySelector<HTMLButtonElement>(sel);
+    b?.addEventListener('click', () => {
+      const on = b.classList.toggle('on');
+      b.setAttribute('aria-checked', String(on));
+      change(on);
+    });
   }
 
   private pickTrack(i: number): void {
@@ -248,7 +269,7 @@ export class Menu {
         (r, i) => `
         <tr class="${r.player ? 'me' : ''}">
           <td class="p">${ordinal(i + 1)}</td>
-          <td><span class="swatch" style="background:${hex(r.gorilla.accent)}"></span>${escapeHtml(r.name ?? r.gorilla.name)}</td>
+          <td><span class="swatch" style="${faceBg(GORILLAS.findIndex((g) => g.id === r.gorilla.id), hex(r.gorilla.accent))}"></span>${escapeHtml(r.name ?? r.gorilla.name)}</td>
           <td class="t">${r.dnf ? '🔥 TOASTED' : r.time === null ? (r.racing ? '🏁 racing…' : '—') : formatTime(r.time)}</td>
         </tr>`,
       )

@@ -131,8 +131,7 @@ button:focus-visible {
 }
 
 .menu[data-screen='title'],
-.menu[data-screen='pause'],
-.menu[data-screen='results'] {
+.menu[data-screen='pause'] {
   background: radial-gradient(ellipse at center, rgba(10, 30, 12, 0.15), rgba(10, 30, 12, 0.6));
 }
 
@@ -236,48 +235,69 @@ button:focus-visible {
   opacity: 0.85;
 }
 
+.track {
+  position: relative;
+  flex: 1 1 0;
+  padding: 0 0 8px;
+  overflow: hidden;
+}
+
+.track i {
+  display: block;
+  align-self: stretch;
+  height: clamp(44px, 9vh, 96px);
+  border-bottom: 3px solid var(--ink);
+}
+
+.track b,
+.track span {
+  padding: 0 12px;
+}
+
+.track b {
+  margin-top: 4px;
+}
+
 .track.on {
   background: var(--banana);
   color: var(--ink);
 }
 
+/* Name, tagline and move sit on the right; the gorilla has the left to itself. */
 .who {
-  margin-top: auto;
-  text-align: center;
-  margin-bottom: 10px;
+  margin: auto 0;
+  align-self: flex-end;
+  width: min(46%, 520px);
+  text-align: left;
 }
 
 .who-name {
-  font: 44px var(--display);
+  font: clamp(40px, 6vw, 76px) / 0.95 var(--display);
   color: #fff;
   text-shadow: 3px 3px 0 var(--ink), -2px -2px 0 var(--ink), 2px -2px 0 var(--ink), -2px 2px 0 var(--ink);
 }
 
+.who-tag {
+  font-weight: 900;
+  font-size: 20px;
+  margin-top: 10px;
+  text-shadow: 0 2px 0 var(--ink), 0 0 10px rgba(36, 22, 10, 0.7);
+}
+
 .who-move {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-top: 6px;
-  max-width: min(92vw, 640px);
-  padding: 6px 12px;
-  border-radius: 12px;
-  background: rgba(36, 22, 10, 0.75);
-  font-size: 15px;
+  margin-top: 14px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: rgba(36, 22, 10, 0.8);
+  font-size: 16px;
   font-weight: 700;
-  text-align: left;
 }
 
 .who-move b {
-  font-family: var(--display);
-  font-weight: 400;
+  display: block;
+  font: 20px var(--display);
   color: #ffcc33;
-  white-space: nowrap;
-}
-
-.who-tag {
-  font-weight: 900;
-  font-size: 17px;
-  text-shadow: 0 2px 0 var(--ink);
+  margin-bottom: 2px;
 }
 
 .cards {
@@ -303,8 +323,8 @@ button:focus-visible {
 }
 
 .card .swatch {
-  width: 34px;
-  height: 34px;
+  width: 58px;
+  height: 58px;
   border-radius: 50%;
   border: 3px solid var(--ink);
   box-shadow: inset 0 -6px 0 rgba(0, 0, 0, 0.25), 0 0 0 3px var(--a);
@@ -351,16 +371,97 @@ button:focus-visible {
   background: var(--banana);
 }
 
-.swagger-toggle {
-  margin-left: auto;
+.select .controls,
+.switch {
+  font-size: 15px;
+  padding: 8px 14px;
 }
 
-.keys {
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--cream);
+  background: rgba(36, 22, 10, 0.85);
+  white-space: nowrap;
+}
+
+.switch i {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  border-radius: 10px;
+  background: rgba(255, 246, 221, 0.3);
+}
+
+.switch i::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--cream);
+  transition: transform 0.12s;
+}
+
+.switch.on i {
+  background: var(--banana);
+}
+
+.switch.on i::after {
+  background: var(--ink);
+  transform: translateX(16px);
+}
+
+.select .controls {
+  margin-right: auto;
+}
+
+.controls-sheet {
+  position: absolute;
+  left: calc(16px + var(--safe-l));
+  bottom: calc(84px + var(--safe-b));
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  max-width: calc(100% - 32px - var(--safe-l) - var(--safe-r));
+  padding: 14px 18px;
+  color: var(--cream);
+  background: rgba(36, 22, 10, 0.95);
+  border: 3px solid var(--ink);
+  border-radius: 16px;
+  pointer-events: auto;
+}
+
+.controls-sheet[hidden] {
+  display: none;
+}
+
+.controls-sheet h3 {
+  font: 18px var(--display);
+  color: var(--banana);
+  margin: 0 0 6px;
+}
+
+.controls-sheet dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 4px 12px;
+  margin: 0;
   font-size: 14px;
   font-weight: 700;
-  background: rgba(36, 22, 10, 0.75);
-  border-radius: 12px;
-  padding: 8px 12px;
+}
+
+.controls-sheet dt {
+  font-weight: 900;
+  color: #ffcc33;
+}
+
+.controls-sheet dd {
+  margin: 0;
 }
 
 /* Results dock to the side so the finish podium stays in view. */
@@ -400,12 +501,12 @@ button:focus-visible {
 
 .results .swatch {
   display: inline-block;
-  width: 14px;
-  height: 14px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   border: 2px solid var(--ink);
   margin-right: 8px;
-  vertical-align: -1px;
+  vertical-align: middle;
 }
 
 .results .row {
@@ -1013,6 +1114,141 @@ button:disabled {
   to { transform: translate(-50%, -50%) scale(1) rotate(-3deg); opacity: 1; }
 }
 
+/* The finish: just the picture, the callout and a way on. */
+.hud.finale > :not(.hud-callout):not(.hud-skip):not(.hud-vignette) {
+  display: none !important;
+}
+
+.hud.finale .hud-callout {
+  top: 16%;
+}
+
+.hud-skip {
+  position: absolute;
+  right: calc(20px + var(--safe-r));
+  bottom: calc(20px + var(--safe-b));
+  display: none;
+}
+
+.hud.finale .hud-skip {
+  display: block;
+  animation: appear 0.3s 1.4s both;
+}
+
+@keyframes appear {
+  from { opacity: 0; }
+}
+
+/* The opening shot: the track's name, the count below it, nothing else. */
+.hud-title {
+  position: absolute;
+  left: 50%;
+  top: 9%;
+  transform: translateX(-50%);
+  display: none;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.hud-title b {
+  display: block;
+  font: min(9vw, 15vh, 104px) / 1 var(--display);
+  color: var(--banana);
+}
+
+.hud-title span {
+  font-size: min(3.4vw, 5.5vh, 34px);
+}
+
+.hud.opening > :not(.hud-title):not(.hud-center):not(.hud-vignette):not(.hud-pause) {
+  display: none !important;
+}
+
+.hud.opening .hud-title {
+  display: block;
+  animation: titled 0.35s cubic-bezier(0.3, 1.6, 0.5, 1) both;
+}
+
+.hud.count-low .hud-center {
+  top: 80%;
+}
+
+@keyframes titled {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.7);
+  }
+}
+
+/* Who just got past whom. */
+.hud-pass {
+  position: absolute;
+  left: 50%;
+  top: calc(12px + var(--safe-t));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 16px 4px 4px;
+  border-radius: 99px;
+  border: 3px solid var(--ink);
+  background: rgba(36, 22, 10, 0.82);
+  font-size: 20px;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.25s;
+}
+
+.hud-pass.show {
+  opacity: 1;
+  animation: passed 0.3s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+
+.hud-pass.up {
+  color: #b6f08a;
+}
+
+.hud-pass.down {
+  color: #ffab93;
+}
+
+.hud-pass i {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+
+@keyframes passed {
+  from {
+    transform: translateX(-50%) translateY(-24px);
+  }
+}
+
+/* With touch controls the thumb buttons are the item slot and the swagger meter. */
+.hud.touch-mode .hud-item,
+.hud.touch-mode .hud-pips,
+.hud.touch-mode .hud-swagger {
+  display: none !important;
+}
+
+.hud.touch-mode .hud-pause {
+  right: calc(12px + var(--safe-r));
+}
+
+.hud.touch-mode .hud-flight {
+  margin-top: 56px;
+}
+
+.hud.touch-mode .hud-map {
+  left: calc(150px + var(--safe-l));
+  right: auto;
+  top: calc(8px + var(--safe-t));
+  bottom: auto;
+  width: 92px;
+  height: 92px;
+  transform: none;
+}
+
 /* --------------------------------------------------------------- touch */
 
 .touch {
@@ -1078,11 +1314,52 @@ button:disabled {
 }
 
 .tb-item {
+  /* The item slot: ring and glow in the pickup's colour, hollow when empty. */
+  --ring: #ffd21f;
   grid-area: item;
+  position: relative;
   width: 86px;
   height: 86px;
-  font-size: 40px;
-  background: var(--banana);
+  font-size: 44px;
+  line-height: 1;
+  border-width: 3px;
+  background: radial-gradient(circle at 40% 35%, #fffbe0, #ffe98a);
+  box-shadow: inset 0 0 0 5px var(--ring), 0 0 16px 2px var(--ring), 0 4px 0 var(--ink);
+}
+
+.tb-item[data-kind='none'] {
+  --ring: transparent;
+  background: rgba(36, 22, 10, 0.4);
+  border-style: dashed;
+  border-color: rgba(255, 246, 221, 0.6);
+  box-shadow: none;
+}
+
+.tb-item[data-kind='snake'] {
+  --ring: #a64dff;
+  background: radial-gradient(circle at 40% 35%, #f6ecff, #cfa6ff);
+}
+
+.tb-item[data-kind='parrot'] {
+  --ring: #29c8ff;
+  background: radial-gradient(circle at 40% 35%, #e9fbff, #9ce6ff);
+}
+
+.tb-item[data-kind='coconut'] {
+  --ring: #ff7a1f;
+  background: radial-gradient(circle at 40% 35%, #fff2e4, #ffc38f);
+}
+
+.tb-item.pop {
+  animation: pop 0.35s ease-out;
+}
+
+.tb-item .hud-pips {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -7px;
+  justify-content: center;
 }
 
 /* Swagger: pops up just left of the snake/banana row, under the right thumb. */
@@ -1093,12 +1370,28 @@ button:disabled {
   width: 62px;
   height: 62px;
   font-size: 28px;
-  background: #ffcc33;
+  background: conic-gradient(#ffcc33 var(--fill, 0%), rgba(36, 22, 10, 0.55) 0);
+  color: #fff6dd;
+  text-shadow: 0 2px 0 var(--ink);
   display: none;
 }
 
-.tb-swagger.ready {
+.tb-swagger.shown {
   display: block;
+}
+
+.tb-swagger .hint {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  white-space: nowrap;
+  font-size: 14px;
+  color: #ffcc33;
+  text-shadow: 2px 2px 0 var(--ink), -1px -1px 0 var(--ink), 1px -1px 0 var(--ink), -1px 1px 0 var(--ink);
+}
+
+.tb-swagger.ready {
+  box-shadow: 0 0 18px 6px rgba(255, 204, 51, 0.8);
   animation: swag 0.6s ease-in-out infinite alternate;
 }
 
@@ -1140,10 +1433,6 @@ button:disabled {
 .tb-brake,
 .tb-gas {
   align-self: end;
-}
-
-.autogas-toggle span {
-  white-space: nowrap;
 }
 
 /* Auto gas: no GAS button; BRAKE takes its place under the thumb. */
@@ -1232,30 +1521,57 @@ button:disabled {
     box-shadow: 0 3px 0 var(--ink);
   }
   .card .swatch {
-    width: 20px;
-    height: 20px;
+    width: 32px;
+    height: 32px;
     border-width: 2px;
   }
+  /* The gorilla needs the height more than the heading does. */
   .select h2 {
-    font-size: 24px;
+    display: none;
   }
-  .who {
-    margin-bottom: 6px;
+  .tracks {
+    margin-top: 0;
+    gap: 6px;
   }
   .who-tag {
-    font-size: 13px;
+    font-size: 14px;
+    margin-top: 4px;
   }
   .who-move {
     font-size: 12px;
-    padding: 4px 8px;
-    margin-top: 3px;
+    padding: 6px 10px;
+    margin-top: 6px;
+  }
+  .who-move b {
+    font-size: 15px;
   }
   .select .big {
     font-size: 22px;
-    padding: 8px 26px;
+    padding: 6px 22px;
   }
-  .keys {
-    display: none;
+  .select .controls,
+  .switch {
+    font-size: 13px;
+    padding: 6px 9px;
+  }
+  .select-foot {
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .select-foot .difficulty {
+    padding: 4px 6px;
+    gap: 4px;
+  }
+  .select-foot .difficulty span {
+    font-size: 12px;
+  }
+  .select-foot .difficulty button {
+    font-size: 13px;
+    padding: 4px 7px;
+  }
+  .controls-sheet {
+    bottom: calc(64px + var(--safe-b));
+    padding: 10px 14px;
   }
   .panel.results {
     width: min(48vw, 380px);
@@ -1269,7 +1585,12 @@ button:disabled {
     font-size: 13px;
   }
   .results td {
-    padding: 2px 6px;
+    padding: 1px 6px;
+  }
+  .results .swatch {
+    width: 20px;
+    height: 20px;
+    margin-right: 5px;
   }
   .results .big {
     font-size: 18px;
@@ -1277,7 +1598,15 @@ button:disabled {
   }
   .track {
     font-size: 14px;
-    padding: 5px 10px;
+    padding: 0;
+  }
+  .track i {
+    height: 26px;
+    border-bottom-width: 2px;
+  }
+  .track b {
+    margin: 2px 0;
+    padding: 0 6px;
   }
   .track span {
     display: none;
@@ -1307,10 +1636,7 @@ button:disabled {
     font-size: 20px;
   }
   .who-name {
-    font-size: 30px;
-  }
-  .select-foot {
-    justify-content: center;
+    font-size: 36px;
   }
   .room-code b {
     font-size: 32px;
@@ -1343,5 +1669,84 @@ button:disabled {
   .card .by {
     font-size: 9px;
     bottom: -7px;
+  }
+}
+
+/* Held upright: words under the gorilla instead of beside it, and rows that wrap. */
+@media (orientation: portrait) and (max-width: 820px) {
+  .tracks,
+  .select-foot {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .select .controls {
+    margin-right: 0;
+  }
+  .who {
+    width: 100%;
+    margin: auto 0 10px;
+    text-align: center;
+  }
+  .cards {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* The title shares the select screen's shot: gorilla left, words right. */
+@media (orientation: landscape) {
+  .panel.title {
+    left: 71%;
+  }
+  .panel.title .logo span {
+    font-size: min(9vw, 20vh);
+  }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .panel.title {
+    gap: 6px;
+  }
+  .panel.title .big {
+    font-size: 22px;
+    padding: 7px 26px;
+  }
+}
+
+/* A room has more rows than the solo screen: share them out on a short phone. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .room-top {
+    flex-flow: row wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 4px 12px;
+  }
+  .room-top .tracks {
+    width: 100%;
+  }
+  .room .track {
+    padding: 0;
+    font-size: 13px;
+  }
+  .room .track i {
+    height: 20px;
+  }
+  .room-code .share {
+    padding: 3px 9px;
+    font-size: 13px;
+  }
+  .room-code b {
+    font-size: 26px;
+  }
+  .room .who-name {
+    font-size: 28px;
+  }
+  .room .who-move {
+    margin-top: 3px;
+    padding: 4px 9px;
+    font-size: 11px;
+  }
+  .room .card .swatch {
+    width: 24px;
+    height: 24px;
   }
 }

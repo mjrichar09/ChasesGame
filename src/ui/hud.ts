@@ -3,18 +3,23 @@
  *
  * Position and lap top-left, the item slot top-right (one item at a time, so
  * one slot, with pips for the bananas or swings left), a minimap, the
- * countdown, and big cartoon callouts for the moments that matter.
+ * countdown, who just got past whom, and big cartoon callouts for the moments
+ * that matter. With touch controls the item slot and swagger meter are the
+ * thumb buttons themselves (`touch.ts`), so the HUD's own are hidden.
  */
 
 import type { Gorilla } from '../data/gorillas.js';
 import type { RaceSim } from '../sim/race.js';
 import { MOVE_NAMES } from '../sim/swagger.js';
+import { faceBg } from './faces.js';
 
 const ORDINAL = ['th', 'st', 'nd', 'rd'];
 export const ordinal = (n: number): string => {
   const v = n % 100;
   return `${n}${ORDINAL[(v - 20) % 10] ?? ORDINAL[v] ?? ORDINAL[0]}`;
 };
+
+export const ITEM_ICON: Record<string, string> = { banana: '🍌', snake: '🐍', parrot: '🦜', coconut: '🥥' };
 
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
 
@@ -35,16 +40,22 @@ export class Hud {
   private readonly lava: HTMLElement;
   private readonly heat: HTMLElement;
   private readonly lines: HTMLElement;
+  private readonly pass: HTMLElement;
+  private passTimer = 0;
   private linesOn = 0;
   private mapPath: Path2D | null = null;
+  /** The gaps the path was broken for: they move and widen mid-race. */
+  private mapGaps = '';
   private mapXf = { x0: 0, z0: 0, k: 1 };
   private lastCount = -1;
   private calloutTimer = 0;
   private lastItem = '';
-  /** Touch controls are showing (changes the swagger hint). */
+  /** Touch controls are showing: they carry the item slot and the swagger meter. Set before `show`. */
   touchMode = false;
   /** The on-screen pause button (the only way to pause on a phone). */
   onPause: (() => void) | null = null;
+  /** Skip the finish and go to the results. */
+  onSkip: (() => void) | null = null;
 
   constructor(parent: HTMLElement) {
     this.root = document.createElement('div');
@@ -68,6 +79,9 @@ export class Hud {
       <div class="hud-speedlines"></div>
       <div class="hud-vignette"></div>
       <button class="hud-pause" aria-label="Pause">⏸</button>
+      <button class="hud-skip">Results ▸</button>
+      <div class="hud-title"><b></b><span></span></div>
+      <div class="hud-pass"><i></i><span></span></div>
       <div class="hud-center"></div>
       <div class="hud-callout"></div>`;
     parent.appendChild(this.root);
@@ -85,16 +99,47 @@ export class Hud {
     this.map = q('.hud-map') as HTMLCanvasElement;
     this.lava = q('.hud-lava');
     q('.hud-pause').addEventListener('click', () => this.onPause?.());
+    q('.hud-skip').addEventListener('click', () => this.onSkip?.());
     this.heat = q('.hud-heat');
     this.lines = q('.hud-speedlines');
+    this.pass = q('.hud-pass');
   }
 
   show(on: boolean): void {
     this.root.style.display = on ? '' : 'none';
+    this.finale(false);
+    this.opening(false);
+    this.passTimer = 0;
+    this.pass.classList.remove('show');
+    this.root.classList.toggle('touch-mode', this.touchMode);
   }
 
-  /** Bake the track outline into a path once per race. */
+  /** The countdown's opening shot: just the track's name and the count, which stays `low` until the faces have gone by. */
+  opening(on: boolean, low = on): void {
+    this.root.classList.toggle('opening', on);
+    this.root.classList.toggle('count-low', low);
+  }
+
+  /** Someone changed places with the player: their face, their name, which way they went. */
+  passed(g: Gorilla, face: number, name: string, up: boolean): void {
+    this.pass.querySelector('i')!.setAttribute('style', faceBg(face, hex(g.accent)));
+    this.pass.querySelector('span')!.textContent = up ? `▲ Passed ${name}` : `▼ ${name} got past`;
+    this.pass.className = 'hud-pass';
+    void this.pass.offsetWidth;
+    this.pass.className = `hud-pass show ${up ? 'up' : 'down'}`;
+    this.passTimer = 1.8;
+  }
+
+  /** Over the line: clear the instruments away and leave the picture (and the callouts). */
+  finale(on: boolean): void {
+    this.root.classList.toggle('finale', on);
+  }
+
+  /** Fit the map to the track, and put its name up for the opening. */
   setTrack(sim: RaceSim): void {
+    const title = this.root.querySelector('.hud-title')!;
+    title.querySelector('b')!.textContent = sim.track.def.name;
+    title.querySelector('span')!.textContent = sim.track.closed ? `${sim.laps} ${sim.laps === 1 ? 'lap' : 'laps'}` : 'One way down';
     let minX = Infinity;
     let maxX = -Infinity;
     let minZ = Infinity;
@@ -108,14 +153,30 @@ export class Hud {
     const size = this.map.width - 24;
     const k = size / Math.max(maxX - minX, maxZ - minZ);
     this.mapXf = { x0: (minX + maxX) / 2, z0: (minZ + maxZ) / 2, k };
+    this.mapGaps = '-';
+  }
+
+  /** The road as a line, broken where the road is. */
+  private outline(track: RaceSim['track']): Path2D {
     const path = new Path2D();
-    sim.track.samples.forEach((s, i) => {
-      const [x, y] = this.mapPoint(s.p.x, s.p.z);
-      if (i === 0) path.moveTo(x, y);
-      else path.lineTo(x, y);
-    });
-    if (sim.track.closed) path.closePath();
-    this.mapPath = path;
+    // Wide enough to read as a break at this scale, whatever the gap's real length.
+    const pad = (g: { s0: number; s1: number }) => Math.max(0, (11 / this.mapXf.k - (g.s1 - g.s0)) / 2);
+    const broken = track.gaps.map((g) => [g.s0 - pad(g), g.s1 + pad(g)] as const);
+    const n = track.samples.length;
+    let drawing = false;
+    for (let i = 0; i <= (track.closed ? n : n - 1); i++) {
+      const p = track.samples[i % n]!.p;
+      const s = ((i % n) / n) * track.length;
+      if (broken.some(([a, b]) => s > a && s < b)) {
+        drawing = false;
+        continue;
+      }
+      const [x, y] = this.mapPoint(p.x, p.z);
+      if (drawing) path.lineTo(x, y);
+      else path.moveTo(x, y);
+      drawing = true;
+    }
+    return path;
   }
 
   private mapPoint(x: number, z: number): [number, number] {
@@ -165,7 +226,7 @@ export class Hud {
       this.lastItem = key;
       this.item.dataset.kind = kart.item;
       this.item.querySelector('.icon')!.textContent =
-        kart.item === 'banana' ? '🍌' : kart.item === 'snake' ? '🐍' : kart.item === 'parrot' ? '🦜' : kart.item === 'coconut' ? '🥥' : '';
+        ITEM_ICON[kart.item] ?? '';
       this.pips.innerHTML = '<i></i>'.repeat(kart.item === 'none' ? 0 : kart.charges);
       if (kart.item !== 'none') this.item.classList.remove('pop'), void this.item.offsetWidth, this.item.classList.add('pop');
     }
@@ -184,7 +245,7 @@ export class Hud {
         this.swagShown = key;
         this.swag.style.setProperty('--fill', `${kart.swagger}%`);
         this.swag.classList.toggle('full', full);
-        this.swag.querySelector('.name')!.textContent = full ? `${MOVE_NAMES[kart.move]} · ${this.touchMode ? 'HOLD ★' : 'HOLD F'}` : '';
+        this.swag.querySelector('.name')!.textContent = full ? `${MOVE_NAMES[kart.move]} · HOLD F` : '';
       }
     }
 
@@ -217,6 +278,10 @@ export class Hud {
       this.center.className = 'hud-center';
     }
 
+    if (this.passTimer > 0) {
+      this.passTimer -= dt;
+      if (this.passTimer <= 0) this.pass.classList.remove('show');
+    }
     if (this.calloutTimer > 0) {
       this.calloutTimer -= dt;
       if (this.calloutTimer <= 0) this.callout.className = 'hud-callout';
@@ -229,6 +294,11 @@ export class Hud {
     const c = this.map.getContext('2d')!;
     const w = this.map.width;
     c.clearRect(0, 0, w, w);
+    const gaps = sim.track.gaps.map((g) => `${g.s0},${g.s1}`).join();
+    if (gaps !== this.mapGaps) {
+      this.mapGaps = gaps;
+      this.mapPath = this.outline(sim.track);
+    }
     if (!this.mapPath) return;
     c.lineJoin = 'round';
     c.strokeStyle = 'rgba(40,25,10,0.65)';
@@ -276,28 +346,44 @@ export class Hud {
       c.textBaseline = 'middle';
       c.fillText('🏁', fx, fy);
     }
-    // Pickups and the river.
-    for (const g of sim.track.gaps) {
-      const k = sim.track.at((g.s0 + g.s1) / 2);
-      const [x, y] = this.mapPoint(k.p.x, k.p.z);
-      c.fillStyle = '#2f9fc4';
-      c.beginPath();
-      c.arc(x, y, 5, 0, Math.PI * 2);
-      c.fill();
-    }
-    // Others first so the player's dot sits on top.
+    // Others first so the player sits on top.
     const order = sim.karts.map((k) => k.index).filter((i) => i !== player);
     order.push(player);
     for (const i of order) {
       if (sim.progress[i]!.dnf) continue;
       const p = sim.karts[i]!.position;
       const [x, y] = this.mapPoint(p.x, p.z);
-      c.beginPath();
-      c.arc(x, y, i === player ? 6.5 : 4.5, 0, Math.PI * 2);
       c.fillStyle = hex(roster[i]?.accent ?? 0xffffff);
+      if (i === player) {
+        // An arrow, pointing where the kart is.
+        const q = sim.karts[i]!.rotation;
+        const fx = 2 * (q.x * q.z + q.w * q.y);
+        const fz = 1 - 2 * (q.x * q.x + q.y * q.y);
+        c.save();
+        c.translate(x, y);
+        c.rotate(Math.atan2(-fx, fz));
+        c.beginPath();
+        c.moveTo(0, -13);
+        c.lineTo(9.5, 10);
+        c.lineTo(0, 5);
+        c.lineTo(-9.5, 10);
+        c.closePath();
+        c.lineWidth = 7;
+        c.strokeStyle = '#24160a';
+        c.stroke();
+        c.lineWidth = 3;
+        c.strokeStyle = '#fff';
+        c.stroke();
+        c.fillStyle = '#fff';
+        c.fill();
+        c.restore();
+        continue;
+      }
+      c.beginPath();
+      c.arc(x, y, 4.5, 0, Math.PI * 2);
       c.fill();
-      c.lineWidth = i === player ? 3 : 1.5;
-      c.strokeStyle = i === player ? '#fff' : '#222';
+      c.lineWidth = 1.5;
+      c.strokeStyle = '#222';
       c.stroke();
     }
   }
